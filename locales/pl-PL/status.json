@@ -87,5 +87,9 @@
   "terrain.all.fitted": "Teren zamontowany ponownie w {count, plural, one {# tile} few {# tiles} many {# tiles} other {# tiles}}.",
   "status.ready": "Gotowe",
   "status.hint.more": "+{count} więcej",
-  "status.no_map": "Nie wczytano mapy"
+  "status.no_map": "Nie wczytano mapy",
+  "terrain.spline.failed": "Nie udało się dopasować terenu do splajnu #{id}: {reason}",
+  "terrain.spline.unchanged": "Teren już odpowiada splajnowi #{id}.",
+  "terrain.spline.step": "Teren do splajnu #{id}",
+  "terrain.spline.done": "Teren dopasowany do splajnu #{id} ({tiles, plural, one {# kafelek} few {# kafelki} many {# kafelków} other {# kafelków}}). Ctrl+Z cofa zmianę."
 }

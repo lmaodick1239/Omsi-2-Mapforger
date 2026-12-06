@@ -60,5 +60,7 @@
   "inspector.count_splines": "{count, plural, one {# splajn} few {# splajny} many {# splajnu} other {# splajnů}}",
   "inspector.delete_splines": "Smazat: {count, plural, one {# splajn} few {# splajny} many {# splajnu} other {# splajnů}}",
   "inspector.view.full": "Zobrazit úplný inspektor",
-  "inspector.view.compact": "Zobrazit kompaktní inspektor"
+  "inspector.view.compact": "Zobrazit kompaktní inspektor",
+  "inspector.terrain_to_spline": "Přizpůsobit terén splinu",
+  "inspector.terrain_to_spline.tooltip": "Vytvaruje terén přímo podle tohoto splinu a přepíše dřívější terén okolních splinů."
 }

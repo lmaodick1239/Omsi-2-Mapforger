@@ -87,5 +87,9 @@
   "terrain.all.fitted": "Terrain réaménagé sur {count, plural, one {# tile} other {# tiles}}.",
   "status.ready": "Prêt",
   "status.hint.more": "+{count} de plus",
-  "status.no_map": "Aucune carte chargée"
+  "status.no_map": "Aucune carte chargée",
+  "terrain.spline.failed": "Impossible d'adapter le terrain au spline #{id} : {reason}",
+  "terrain.spline.unchanged": "Le terrain correspond déjà au spline #{id}.",
+  "terrain.spline.step": "Terrain sur spline #{id}",
+  "terrain.spline.done": "Terrain adapté au spline #{id} ({tiles, plural, one {# tuile} other {# tuiles}}). Ctrl+Z annule."
 }

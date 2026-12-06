@@ -35,13 +35,21 @@ namespace OmsiMapEditor.OMSI
             if (tile == null)
                 throw new ArgumentNullException(nameof(tile));
             Spline = spline ?? throw new ArgumentNullException(nameof(spline));
-            if (profile == null)
-                throw new ArgumentNullException(nameof(profile));
-            // A mirrored profile is turned over: its left edge lies on the right.
-            Left = spline.IsMirrored ? -profile.RightEdge : profile.LeftEdge;
-            Right = spline.IsMirrored ? -profile.LeftEdge : profile.RightEdge;
-            EdgeHeight = profile.EdgeHeight;
-            HalfCantWidth = profile.HalfCantWidth ?? Math.Max(-profile.LeftEdge, profile.RightEdge);
+            if (profile != null && profile.RightEdge - profile.LeftEdge > 0.0)
+            {
+                // A mirrored profile is turned over: its left edge lies on the right.
+                Left = spline.IsMirrored ? -profile.RightEdge : profile.LeftEdge;
+                Right = spline.IsMirrored ? -profile.LeftEdge : profile.RightEdge;
+                EdgeHeight = profile.EdgeHeight;
+                HalfCantWidth = profile.HalfCantWidth ?? Math.Max(-profile.LeftEdge, profile.RightEdge);
+            }
+            else
+            {
+                Left = -2.0;
+                Right = 2.0;
+                EdgeHeight = 0.0;
+                HalfCantWidth = 2.0;
+            }
             var count = Math.Max(2, (int)Math.Ceiling(spline.LengthMeters));
             Points = new OmsiMapPoint[count + 1];
             Headings = new double[count + 1];

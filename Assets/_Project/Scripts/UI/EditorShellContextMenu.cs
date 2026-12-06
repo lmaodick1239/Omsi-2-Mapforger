@@ -509,6 +509,7 @@ namespace OmsiMapEditor.UI
                 {
                     case ContextMenuAction.OpenProperties: return () => OpenInspector(InspectorTab.Selection);
                     case ContextMenuAction.EditSplineHeights: return () => OpenInspector(InspectorTab.Selection, "spline-heights");
+                    case ContextMenuAction.FitTerrainToSpline: return FitTerrainToSelectedSpline;
                     case ContextMenuAction.OpenPaths: return OpenPathsFromMenu;
                     case ContextMenuAction.DeleteSpline: return DeleteSelectedSpline;
                     case ContextMenuAction.ChangeSplineType: return PickSplineType;

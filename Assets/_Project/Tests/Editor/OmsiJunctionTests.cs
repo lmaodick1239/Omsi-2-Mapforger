@@ -250,6 +250,64 @@ namespace OmsiMapEditor.Tests
         }
 
         [Test]
+        public void FitTerrainToSplineOverridesPreexistingNearbySplineAndUndoes()
+        {
+            var splinesFolder = Path.Combine(installation, "Splines");
+            Directory.CreateDirectory(splinesFolder);
+            File.WriteAllBytes(Path.Combine(splinesFolder, "road.sli"), Encoding.ASCII.GetBytes(
+                "[texture]\r\nasphalt.bmp\r\n\r\n" +
+                "[profile]\r\n0\r\n[profilepnt]\r\n-4\r\n0\r\n0\r\n1\r\n[profilepnt]\r\n4\r\n0\r\n1\r\n1\r\n\r\n" +
+                "[path]\r\n0\r\n2\r\n0\r\n3\r\n0\r\n"));
+
+            var mapFolder = Path.Combine(installation, "maps", "TerrainOverride-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(mapFolder);
+            File.WriteAllBytes(Path.Combine(mapFolder, "global.cfg"), Encoding.ASCII.GetBytes(
+                "File created with a test\r\n\r\n[name]\r\nTerrainOverride\r\n\r\n[NextIDCode]\r\n100\r\n\r\n[map]\r\n0\r\n0\r\ntile_0_0.map\r\n"));
+            // Original-map spline #10 at height 6 m (overlapping the same corridor as a newly built aligned road at height 2 m).
+            File.WriteAllBytes(Path.Combine(mapFolder, "tile_0_0.map"), Encoding.ASCII.GetBytes(
+                "[version]\r\n14\r\n\r\n[terrain]\r\n\r\n" +
+                "[spline]\r\n0\r\nSplines\\road.sli\r\n10\r\n0\r\n0\r\n150\r\n6\r\n100\r\n0\r\n100\r\n0\r\n0\r\n0\r\n0\r\n0\r\n0\r\n0\r\n0\r\n\r\n"));
+            var flatHeights = new float[OmsiTerrain.Resolution * OmsiTerrain.Resolution];
+            File.WriteAllBytes(Path.Combine(mapFolder, "tile_0_0.map.terrain"), OmsiTerrain.Encode(flatHeights));
+
+            var projectPath = Path.Combine(installation, "project-" + Guid.NewGuid().ToString("N") + ".omproj");
+            var session = OmsiMapSession.OpenProject(Path.Combine(mapFolder, "global.cfg"), projectPath);
+            var summary = OmsiMapReader.Read(session.Source);
+            var tile = summary.Tiles[0];
+
+            // Build a new terrain-aligned road at height 2 m along the same corridor.
+            var lowPlan = OmsiRoadPlanner.Plan(new OmsiRoadRequest
+            {
+                StartX = 150, StartY = 100, StartHeight = 2.0, EndX = 150, EndY = 200, EndHeight = 2.0,
+                HeightMode = OmsiRoadHeightMode.Manual, MaximumPieceLength = 200
+            }, null);
+            session.CreateRoad(summary, lowPlan, @"Splines\road.sli", null, null, true);
+
+            float SampleCenter()
+            {
+                var terrain = OmsiTerrain.Parse(session.Workspace.ReadAllBytes("tile_0_0.map.terrain"));
+                return terrain.CopyHeights()[30 * OmsiTerrain.Resolution + 30];
+            }
+
+            // Preexisting aligned spline set center ground to ~1.95 m (2.0 - 0.05 BelowEdgeMeters).
+            Assert.AreEqual(1.95f, SampleCenter(), 0.05f);
+
+            // Now run Terrain to spline on the original spline #10 at height 6 m: it must override the 2 m spline.
+            var originalSpline = tile.Splines.Find(s => s.Id == 10);
+            Assert.IsNotNull(originalSpline);
+            var change = session.FitTerrainToSpline(summary, tile, originalSpline);
+            Assert.IsNotNull(change);
+            Assert.IsTrue(change.DirectTerrain);
+            Assert.AreEqual(5.95f, SampleCenter(), 0.05f);
+
+            // Undo must restore the previous ~1.95 m ground, and Redo must restore ~5.95 m without being clobbered.
+            session.Undo(summary, change);
+            Assert.AreEqual(1.95f, SampleCenter(), 0.05f);
+            session.Redo(summary, change);
+            Assert.AreEqual(5.95f, SampleCenter(), 0.05f);
+        }
+
+        [Test]
         public void HelpersIsThreadSafeUnderConcurrentReads()
         {
             var catalog = new OmsiJunctionCatalog(installation);

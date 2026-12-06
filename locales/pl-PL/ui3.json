@@ -60,5 +60,7 @@
   "inspector.count_splines": "{count, plural, one {# splajn} few {# splajny} many {# splajnów} other {# splajnu}}",
   "inspector.delete_splines": "Usuń: {count, plural, one {# splajn} few {# splajny} many {# splajnów} other {# splajnu}}",
   "inspector.view.full": "Pokaż pełny inspektor",
-  "inspector.view.compact": "Pokaż kompaktowy inspektor"
+  "inspector.view.compact": "Pokaż kompaktowy inspektor",
+  "inspector.terrain_to_spline": "Dopasuj teren do splajnu",
+  "inspector.terrain_to_spline.tooltip": "Kształtuje teren bezpośrednio do tego splajnu, nadpisując wcześniejszy teren pobliskich splajnów."
 }

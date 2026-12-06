@@ -34,6 +34,8 @@
   "inspector.join.touching": "#{id} (touching, no ID)",
   "inspector.apply_heights": "Apply heights",
   "inspector.apply_heights.tooltip": "Raises or lowers the ends of this spline together with the splines joined there; their other ends keep their height.",
+  "inspector.terrain_to_spline": "Terrain to spline",
+  "inspector.terrain_to_spline.tooltip": "Shapes the terrain directly to this spline, overriding preexisting terrain of nearby splines.",
   "inspector.fit_stop": "Stop fitting terrain",
   "inspector.fit_start": "Fit terrain to this road",
   "inspector.fit_stop.tooltip": "The terrain along this road returns to the original, as far as no other road changes it.",

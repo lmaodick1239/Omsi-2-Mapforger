@@ -87,5 +87,9 @@
   "terrain.all.fitted": "Terreno adaptado nuevamente al {count, plural, one {# tile} other {# tiles}}.",
   "status.ready": "Listo",
   "status.hint.more": "+{count} más",
-  "status.no_map": "Ningún mapa cargado"
+  "status.no_map": "Ningún mapa cargado",
+  "terrain.spline.failed": "No se pudo ajustar el terreno al spline #{id}: {reason}",
+  "terrain.spline.unchanged": "El terreno ya coincide con el spline #{id}.",
+  "terrain.spline.step": "Terreno al spline #{id}",
+  "terrain.spline.done": "Terreno ajustado al spline #{id} ({tiles, plural, one {# baldosa} other {# baldosas}}). Ctrl+Z deshace."
 }

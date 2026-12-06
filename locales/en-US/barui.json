@@ -32,6 +32,7 @@
   "context.delete_entry": "Delete entry point",
   "context.delete_many": "Delete {count} objects",
   "context.spline_heights": "Heights...",
+  "context.terrain_to_spline": "Terrain to spline",
   "context.delete_spline": "Delete spline",
   "context.delete_spline_variant": "Delete in variant",
   "context.change_spline_type": "Change type in variant...",

@@ -43,5 +43,6 @@
   "context.reason.foreign_junction": "Nur mit MapWorks erstellte Kreuzungen lassen sich ändern.",
   "context.reason.readonly_map": "In einer schreibgeschützten Karte oder Chrono-Variante nicht verfügbar.",
   "context.reason.few_arms": "Braucht eine Kreuzung mit mindestens zwei Zufahrten.",
-  "bar.objects.tooltip": "Objekte: alle auf der Karte platzierten Objekte mit Suche; ein Klick wählt eines und zeigt es."
+  "bar.objects.tooltip": "Objekte: alle auf der Karte platzierten Objekte mit Suche; ein Klick wählt eines und zeigt es.",
+  "context.terrain_to_spline": "Gelände an Spline anpassen"
 }

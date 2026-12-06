@@ -87,5 +87,9 @@
   "terrain.all.fitted": "Terén opět osazen na {count, plural, one {# tile} few {# tiles} many {# tiles} other {# tiles}}.",
   "status.ready": "Připraveno",
   "status.hint.more": "ještě +{count}",
-  "status.no_map": "Není načtena žádná mapa"
+  "status.no_map": "Není načtena žádná mapa",
+  "terrain.spline.failed": "Nepodařilo se přizpůsobit terén splinu #{id}: {reason}",
+  "terrain.spline.unchanged": "Terén již odpovídá splinu #{id}.",
+  "terrain.spline.step": "Terén ke splinu #{id}",
+  "terrain.spline.done": "Terén přizpůsoben splinu #{id} ({tiles, plural, one {# dlaždice} few {# dlaždice} many {# dlaždic} other {# dlaždic}}). Ctrl+Z vrátí změnu zpět."
 }

@@ -760,6 +760,63 @@ namespace OmsiMapEditor.OMSI
             }
         }
 
+        // Splines explicitly aligned with "Terrain to spline" in this session, in order (last wins over preexisting nearby splines on subsequent reshapes).
+        private readonly List<int> terrainPrioritySplines = new List<int>();
+
+        /// <summary>
+        /// Directly shapes the terrain around any spline (original or newly built), overriding preexisting terrain-to-spline
+        /// shaping of other nearby splines so the selected spline takes over. One undoable terrain step, or null when nothing changed.
+        /// </summary>
+        public OmsiTerrainChange FitTerrainToSpline(OmsiMapSummary summary, OmsiTileSummary splineTile, OmsiSplineRecord spline)
+        {
+            if (summary == null)
+                throw new ArgumentNullException(nameof(summary));
+            if (splineTile == null)
+                throw new ArgumentNullException(nameof(splineTile));
+            if (spline == null)
+                throw new ArgumentNullException(nameof(spline));
+            var workspace = RequireWorkspace();
+            var size = summary.TileSizeMeters;
+            var profile = ShapeCatalogs().Get(spline.AssetPath);
+            var startPort = PortAt(summary, new OmsiSplineEnd(splineTile, spline, false));
+            var endPort = PortAt(summary, new OmsiSplineEnd(splineTile, spline, true));
+            var road = new OmsiShapedRoad(splineTile, spline, profile, size) { StartsAtObject = startPort != null, EndsAtObject = endPort != null };
+            var reach = TerrainShape.MaximumReachMeters + TerrainShape.ShoulderMeters + 30.0;
+            var change = new OmsiTerrainChange { DirectTerrain = true };
+            foreach (var tile in summary.Tiles)
+            {
+                if (!tile.IsAvailable)
+                    continue;
+                var west = tile.X * size;
+                var south = tile.Y * size;
+                if (road.MaxX + road.HalfWidth + reach < west || road.MinX - road.HalfWidth - reach > west + size ||
+                    road.MaxY + road.HalfWidth + reach < south || road.MinY - road.HalfWidth - reach > south + size)
+                    continue;
+                var terrainPath = OmsiRelativePath.Normalize(tile.FileName) + ".terrain";
+                if (!workspace.FileExists(terrainPath))
+                    continue;
+                var current = workspace.ReadAllBytes(terrainPath);
+                var heights = OmsiTerrain.Parse(current).CopyHeights();
+                if (OmsiTerrainShaping.Shape(heights, tile.X, tile.Y, size, new[] { road }, TerrainShape) == 0)
+                    continue;
+                var after = OmsiTerrain.Encode(heights);
+                if (SameBytes(current, after))
+                    continue;
+                var shapedPath = ShapedTerrainPath(terrainPath);
+                var shapedBefore = workspace.IsModified(shapedPath) ? workspace.ReadAllBytes(shapedPath) : null;
+                change.Files.Add(new OmsiObjectChange.FileState { RelativePath = shapedPath, Before = shapedBefore, After = after });
+                change.Files.Add(new OmsiObjectChange.FileState { RelativePath = terrainPath, Before = current, After = after });
+                change.Tiles.Add(tile);
+            }
+            if (change.Files.Count == 0)
+                return null;
+            ApplyFiles(change.Files, false);
+            ReadWaterOf(change.Tiles);
+            terrainPrioritySplines.Remove(spline.Id);
+            terrainPrioritySplines.Add(spline.Id);
+            return change;
+        }
+
         /// <summary>
         /// Fits the terrain to splines built in this editor, or stops fitting it: adds or removes [spline_terrain_align_2]
         /// after each of them and computes the terrain around them anew. Splines of the original map are left as they are.
@@ -1254,6 +1311,31 @@ namespace OmsiMapEditor.OMSI
                 var nearbyJunctions = junctions.FindAll(junction => junction.OriginX + junction.Reach + reach >= west && junction.OriginX - junction.Reach - reach <= west + size &&
                                                                     junction.OriginY + junction.Reach + reach >= south && junction.OriginY - junction.Reach - reach <= south + size);
                 OmsiTerrainShaping.Shape(heights, tile.X, tile.Y, size, nearby, TerrainShape, nearbyJunctions);
+                if (terrainPrioritySplines.Count > 0)
+                {
+                    foreach (var priorityId in terrainPrioritySplines)
+                    {
+                        OmsiTileSummary ownerTile = null;
+                        OmsiSplineRecord prioritySpline = null;
+                        foreach (var candidateTile in summary.Tiles)
+                        {
+                            var found = candidateTile.Splines.Find(s => s.Id == priorityId);
+                            if (found != null)
+                            {
+                                ownerTile = candidateTile;
+                                prioritySpline = found;
+                                break;
+                            }
+                        }
+                        if (prioritySpline == null)
+                            continue;
+                        var priorityRoad = new OmsiShapedRoad(ownerTile, prioritySpline, ShapeCatalogs().Get(prioritySpline.AssetPath), size);
+                        if (priorityRoad.MaxX + priorityRoad.HalfWidth + reach < west || priorityRoad.MinX - priorityRoad.HalfWidth - reach > west + size ||
+                            priorityRoad.MaxY + priorityRoad.HalfWidth + reach < south || priorityRoad.MinY - priorityRoad.HalfWidth - reach > south + size)
+                            continue;
+                        OmsiTerrainShaping.Shape(heights, tile.X, tile.Y, size, new[] { priorityRoad }, TerrainShape);
+                    }
+                }
                 var bytes = OmsiTerrain.Encode(heights);
                 fitted.Add(new KeyValuePair<OmsiTileSummary, byte[]>(tile, bytes));
                 var current = workspace.ReadAllBytes(path);

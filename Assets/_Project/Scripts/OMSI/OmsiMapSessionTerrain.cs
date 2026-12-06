@@ -62,6 +62,9 @@ namespace OmsiMapEditor.OMSI
         /// <summary>True for a step that painted ground masks (ADR 091): the tiles' masks are read again, the heights stay as they are.</summary>
         public bool Painted { get; internal set; }
 
+        /// <summary>True when the step wrote final tile terrain directly (e.g. Terrain to spline override), so Undo/Redo restores files without re-fitting nearby roads over it.</summary>
+        public bool DirectTerrain { get; internal set; }
+
         /// <summary>True when the step added a ground texture to global.cfg, so the map's ground is built anew.</summary>
         public bool TexturesChanged { get; internal set; }
 
@@ -859,7 +862,8 @@ namespace OmsiMapEditor.OMSI
             change.IsApplied = false;
             if (!change.Painted)
             {
-                FitTerrainToRoads(summary, change);
+                if (!change.DirectTerrain)
+                    FitTerrainToRoads(summary, change);
                 ReadWaterOf(change.Tiles);
             }
         }
@@ -875,7 +879,8 @@ namespace OmsiMapEditor.OMSI
             change.IsApplied = true;
             if (!change.Painted)
             {
-                FitTerrainToRoads(summary, change);
+                if (!change.DirectTerrain)
+                    FitTerrainToRoads(summary, change);
                 ReadWaterOf(change.Tiles);
             }
         }

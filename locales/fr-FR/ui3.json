@@ -60,5 +60,7 @@
   "inspector.count_splines": "{count, plural, one {# spline} other {# splines}}",
   "inspector.delete_splines": "Supprimer {count, plural, one {# spline} other {# splines}}",
   "inspector.view.full": "Afficher l'inspecteur complet",
-  "inspector.view.compact": "Afficher l'inspecteur compact"
+  "inspector.view.compact": "Afficher l'inspecteur compact",
+  "inspector.terrain_to_spline": "Adapter le terrain au spline",
+  "inspector.terrain_to_spline.tooltip": "Sculpte le terrain directement sur ce spline, en remplaçant le terrain existant des splines voisins."
 }

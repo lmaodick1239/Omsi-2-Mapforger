@@ -42,6 +42,7 @@ namespace OmsiMapEditor.UI
         DeleteObjects,
         DeleteEntryPoint,
         EditSplineHeights,
+        FitTerrainToSpline,
         DeleteSpline,
         ChangeSplineType,
         DeleteSplineInVariant,
@@ -273,7 +274,10 @@ namespace OmsiMapEditor.UI
         {
             Item(entries, ContextMenuAction.OpenProperties, "context.properties");
             if (state.CanEdit)
+            {
                 Item(entries, ContextMenuAction.EditSplineHeights, "context.spline_heights");
+                Item(entries, ContextMenuAction.FitTerrainToSpline, "context.terrain_to_spline");
+            }
             if (state.PathsGroupShown)
                 Item(entries, ContextMenuAction.OpenPaths, "context.paths");
             if (state.CanEdit)

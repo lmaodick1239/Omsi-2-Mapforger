@@ -3638,6 +3638,38 @@ namespace OmsiMapEditor.UI
             SetStatusT("terrain.road.changed", ("align", align ? "yes" : "no"), ("count", change.SplineIds.Count));
         }
 
+        /// <summary>Shapes the terrain directly to the selected spline (overriding preexisting terrain of nearby splines), as one undo step.</summary>
+        private void FitTerrainToSelectedSpline()
+        {
+            if (selectedSpline == null || currentSummary == null || !CanEdit)
+                return;
+            var id = selectedSpline.Id;
+            var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
+            var record = tile?.Splines.Find(candidate => candidate.Id == id);
+            if (record == null)
+                return;
+            OmsiTerrainChange change;
+            try
+            {
+                change = session.FitTerrainToSpline(currentSummary, tile, record);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException || exception is IOException || exception is InvalidDataException)
+            {
+                Debug.LogException(exception);
+                SetStatusT("terrain.spline.failed", ("id", id), ("reason", exception.Message));
+                return;
+            }
+            if (change == null)
+            {
+                SetStatusT("terrain.spline.unchanged", ("id", id));
+                return;
+            }
+            PushHistory(new ObjectEditStep { TerrainChange = change, Description = Loc.T("terrain.spline.step", ("id", id)) });
+            RefreshGround(change.Tiles);
+            RenderInspector();
+            SetStatusT("terrain.spline.done", ("id", id), ("tiles", change.Tiles.Count));
+        }
+
         /// <summary>
         /// Fits the terrain anew around every road built here with terrain alignment, such as roads built before the way of
         /// fitting changed. The terrain follows from the original terrain and the roads alone, so this is no undo step.
@@ -11039,6 +11071,13 @@ namespace OmsiMapEditor.UI
                     apply.AddToClassList("map-control-button");
                     apply.AddToClassList("inspector-edit-apply");
                     body.Add(apply);
+                    var terrainToSpline = new Button(FitTerrainToSelectedSpline)
+                    {
+                        text = Loc.T("inspector.terrain_to_spline"),
+                        tooltip = Loc.T("inspector.terrain_to_spline.tooltip")
+                    };
+                    terrainToSpline.AddToClassList("map-control-button");
+                    body.Add(terrainToSpline);
                     if (session.IsBuiltHere(spline))
                     {
                         var aligned = spline.AlignsTerrain;

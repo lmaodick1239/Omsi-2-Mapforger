@@ -64,5 +64,9 @@
   "terrain.all.fitted": "Gelände auf {count, plural, one {# Kachel} other {# Kacheln}} neu angepasst.",
   "status.ready": "Bereit",
   "status.hint.more": "+{count} weitere",
-  "status.no_map": "Keine Karte geladen"
+  "status.no_map": "Keine Karte geladen",
+  "terrain.spline.failed": "Gelände konnte nicht an Spline #{id} angepasst werden: {reason}",
+  "terrain.spline.unchanged": "Das Gelände passt bereits zu Spline #{id}.",
+  "terrain.spline.step": "Gelände an Spline #{id}",
+  "terrain.spline.done": "Gelände an Spline #{id} angepasst ({tiles, plural, one {# Kachel} other {# Kacheln}}). Strg+Z macht es rückgängig."
 }
