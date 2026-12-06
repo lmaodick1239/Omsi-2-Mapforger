@@ -3554,6 +3554,9 @@ namespace OmsiMapEditor.UI
             var id = selectedSpline.Id;
             var steps = new List<ObjectEditStep>();
             var warnings = new List<string>();
+            var batch = new SplineBatchRefresh();
+            List<OmsiJunctionPort> cachedPorts = null;
+            OmsiTileSummary cachedPortsTile = null;
             string failure = null;
             foreach (var atEnd in new[] { false, true })
             {
@@ -3565,8 +3568,20 @@ namespace OmsiMapEditor.UI
                 var target = atEnd ? endHeight : startHeight;
                 if (Math.Abs(target - (atEnd ? spline.EndHeight : spline.Height)) < 0.0005)
                     continue;
-                var plan = OmsiSplineEditing.PlanJointHeight(currentSummary, new OmsiSplineEnd(tile, spline, atEnd), target,
-                    Junctions()?.PortsAround(currentSummary, tile));
+                if (cachedPorts == null || !ReferenceEquals(cachedPortsTile, tile))
+                {
+                    cachedPortsTile = tile;
+                    if (roadPorts != null && !roadPortsStale)
+                    {
+                        cachedPorts = new List<OmsiJunctionPort>();
+                        foreach (var port in roadPorts)
+                            if (Math.Abs(port.Tile.X - tile.X) <= 1 && Math.Abs(port.Tile.Y - tile.Y) <= 1)
+                                cachedPorts.Add(port);
+                    }
+                    else
+                        cachedPorts = Junctions()?.PortsAround(currentSummary, tile);
+                }
+                var plan = OmsiSplineEditing.PlanJointHeight(currentSummary, new OmsiSplineEnd(tile, spline, atEnd), target, cachedPorts);
                 if (plan.HasErrors)
                 {
                     failure = plan.Issues.Find(issue => issue.Severity == OmsiRoadIssueSeverity.Error).Message;
@@ -3586,10 +3601,12 @@ namespace OmsiMapEditor.UI
                 if (change == null)
                     continue;
                 steps.Add(new ObjectEditStep { SplineChange = change });
-                RefreshSplineViews(change);
+                batch.Add(change);
                 foreach (var issue in plan.Issues)
                     warnings.Add(issue.Message);
             }
+            if (batch.HasChanges)
+                RefreshSplineViews(batch.Tiles, batch.TerrainTiles);
 
             if (steps.Count > 0)
                 PushHistory(steps.Count == 1 ? steps[0] : new ObjectEditStep { Group = steps, Description = Loc.T("spline.step.heights", ("id", id)) });
@@ -5989,12 +6006,35 @@ namespace OmsiMapEditor.UI
             failure = failure ?? last;
 
             if (parts.Count > 0)
+            {
                 PushHistory(parts.Count == 1 ? parts[0] : new ObjectEditStep { Group = parts });
-            // Copies stay selected in place of the objects they replace.
-            foreach (var entry in selection)
-                if (copies.TryGetValue(entry.Record, out var copy))
-                    entry.Record = copy;
-            RefreshAfterChange(null);
+                // Copies stay selected in place of the objects they replace.
+                foreach (var entry in selection)
+                    if (copies.TryGetValue(entry.Record, out var copy))
+                        entry.Record = copy;
+                var changedTiles = new List<OmsiTileSummary>();
+                var touchedJunction = objectRenderer == null;
+                foreach (var edit in edits)
+                {
+                    if (edit.Tile != null && !changedTiles.Contains(edit.Tile))
+                        changedTiles.Add(edit.Tile);
+                    if (!touchedJunction && !CanTilt(edit.Record))
+                        touchedJunction = true;
+                }
+                foreach (var part in parts)
+                {
+                    if (part.Change != null)
+                    {
+                        if (part.Change.Tile != null && !changedTiles.Contains(part.Change.Tile))
+                            changedTiles.Add(part.Change.Tile);
+                        if (part.Change.TargetTile != null && !changedTiles.Contains(part.Change.TargetTile))
+                            changedTiles.Add(part.Change.TargetTile);
+                    }
+                    if (part.SplineChange != null)
+                        touchedJunction = true;
+                }
+                RefreshAfterChange(null, changedTiles: changedTiles, skipRoadPorts: !touchedJunction);
+            }
 
             if (failure != null)
             {
@@ -6229,7 +6269,10 @@ namespace OmsiMapEditor.UI
         /// </summary>
         /// <param name="select">The new selection, or null to keep the current one.</param>
         /// <param name="splinesAlreadyRefreshed">True when a pure-spline edit already refreshed views via <see cref="RefreshSplineViews(IReadOnlyList{OmsiTileSummary}, IReadOnlyList{OmsiTileSummary})"/>.</param>
-        private void RefreshAfterChange(IEnumerable<MapSelectionItem> select, bool splinesAlreadyRefreshed = false)
+        /// <param name="changedTiles">When non-empty, scopes canvas object, terrain-hole, and browser refreshes to only those tiles instead of rebuilding the whole map.</param>
+        /// <param name="skipRoadPorts">True when no junction/spline-helper object changed, skipping full-map road port invalidation and junction terrain refits.</param>
+        private void RefreshAfterChange(IEnumerable<MapSelectionItem> select, bool splinesAlreadyRefreshed = false,
+            IReadOnlyList<OmsiTileSummary> changedTiles = null, bool skipRoadPorts = false)
         {
             var started = PerformanceProfiler.Active.IsEnabled ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             try
@@ -6262,15 +6305,31 @@ namespace OmsiMapEditor.UI
                 ApplySelection(selection.Count > 0 ? selection[selection.Count - 1].Tile : selectedTile);
                 if (!splinesAlreadyRefreshed)
                 {
-                    InvalidateRoadPorts(rebuildAsync: roadPorts != null || roadPortsTask != null || activeTool == EditorTool.Road);
-                    RefitTerrainAtJunctions();
-                    mapCanvas?.Refresh();
-                    objectRenderer?.RefreshPlacements();
-                    groundRenderer?.RefreshTerrainHoles(currentSummary);
+                    if (!skipRoadPorts)
+                    {
+                        InvalidateRoadPorts(rebuildAsync: roadPorts != null || roadPortsTask != null || activeTool == EditorTool.Road);
+                        RefitTerrainAtJunctions();
+                    }
+                    var scoped = changedTiles != null && changedTiles.Count > 0;
+                    if (scoped)
+                    {
+                        mapCanvas?.RefreshObjects(changedTiles);
+                        objectRenderer?.RefreshPlacements();
+                        groundRenderer?.RefreshTerrainHoles(currentSummary, changedTiles);
+                        foreach (var tile in changedTiles)
+                            if (browserEntries.ContainsKey(tile))
+                                UpdateBrowserEntry(tile);
+                    }
+                    else
+                    {
+                        mapCanvas?.Refresh();
+                        objectRenderer?.RefreshPlacements();
+                        groundRenderer?.RefreshTerrainHoles(currentSummary);
+                        foreach (var tile in browserEntries.Keys)
+                            UpdateBrowserEntry(tile);
+                    }
                     // Moved stops and crossings move their routes.
                     ScheduleRoutesRebuild();
-                    foreach (var tile in browserEntries.Keys)
-                        UpdateBrowserEntry(tile);
                     UpdateCounts();
                     UpdateObjectBadge();
                     ScheduleObjectListRebuild();
