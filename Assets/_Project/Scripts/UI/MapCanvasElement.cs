@@ -356,6 +356,8 @@ namespace OmsiMapEditor.UI
 
         private readonly List<JunctionMarker> junctionMarkers = new List<JunctionMarker>();
         private Vector2? roadStart;
+        private Vector2? roadCursor;
+        private float? roadCursorHeight;
         private OmsiSplineRecord selectedSpline;
 
         /// <summary>World positions of the arm handles of the selected junction, or none.</summary>
@@ -503,7 +505,8 @@ namespace OmsiMapEditor.UI
         private readonly VisualElement roadPreviewOverlay;
 
         private bool HasRoadPreviewContent => roadPreview.Count > 0 || roadAccent.Count > 0 || roadGuides.Count > 0 ||
-                                              markingAnchors.Count > 0 || roadIssues.Count > 0 || roadSnap.HasValue || roadStart.HasValue;
+                                              markingAnchors.Count > 0 || roadIssues.Count > 0 || roadSnap.HasValue || roadStart.HasValue ||
+                                              roadCursor.HasValue;
 
         // A tool icon that follows the pointer, for modes where a click acts on what is under it (a paint bucket for covering a tile).
         // The round badge holds the icon as a child that fills its padded content, so the icon sits in the middle of the circle.
@@ -1252,6 +1255,17 @@ namespace OmsiMapEditor.UI
             roadPreviewOverlay.MarkDirtyRepaint();
         }
 
+        /// <summary>
+        /// Sets the projected cursor marker of the road tool (a small circle at the target height, with a vertical stem
+        /// from the ground in 3D when elevated or sunken); null hides it.
+        /// </summary>
+        public void SetRoadCursor(OmsiMapPoint? position, double? height = null)
+        {
+            roadCursor = position.HasValue ? WorldToMap(position.Value) : (Vector2?)null;
+            roadCursorHeight = height.HasValue ? (float)height.Value : (float?)null;
+            roadPreviewOverlay.MarkDirtyRepaint();
+        }
+
         /// <summary>The connection points of junction objects to draw, replacing those drawn before.</summary>
         public void SetJunctionMarkers(IEnumerable<JunctionMarker> markers)
         {
@@ -1341,6 +1355,8 @@ namespace OmsiMapEditor.UI
             roadIssues.Clear();
             roadSnap = null;
             roadStart = null;
+            roadCursor = null;
+            roadCursorHeight = null;
             roadPreviewOverlay.MarkDirtyRepaint();
         }
 
@@ -2624,6 +2640,20 @@ namespace OmsiMapEditor.UI
                 AddCircle(painter, MapToScreen(roadSnap.Value), 9f);
                 painter.Stroke();
             }
+            if (roadCursor.HasValue)
+            {
+                var cursorScreen = MapToScreen(roadCursor.Value);
+                painter.strokeColor = handleFillColor;
+                painter.lineWidth = 3.5f;
+                painter.BeginPath();
+                AddCircle(painter, cursorScreen, 5f);
+                painter.Stroke();
+                painter.strokeColor = placementColor;
+                painter.lineWidth = 2f;
+                painter.BeginPath();
+                AddCircle(painter, cursorScreen, 5f);
+                painter.Stroke();
+            }
         }
 
         /// <summary>The road tool in 3D: free spline ends. Dynamic previews are drawn on <see cref="roadPreviewOverlay"/>.</summary>
@@ -2726,6 +2756,47 @@ namespace OmsiMapEditor.UI
                 painter.BeginPath();
                 AddCircle(painter, snap, 9f);
                 painter.Stroke();
+            }
+            if (roadCursor.HasValue)
+            {
+                var groundHeight = GroundAt(roadCursor.Value);
+                var targetHeight = roadCursorHeight ?? groundHeight;
+                var hasGround = camera.TryProject(new Vector3(roadCursor.Value.x, groundHeight + lift, roadCursor.Value.y), out var groundScreen);
+                var hasTarget = camera.TryProject(new Vector3(roadCursor.Value.x, targetHeight + lift, roadCursor.Value.y), out var targetScreen);
+                if (hasGround && hasTarget && Mathf.Abs(targetHeight - groundHeight) > 0.05f)
+                {
+                    // Vertical stem from the projected ground point up/down to the target height circle.
+                    painter.strokeColor = handleFillColor;
+                    painter.lineWidth = 3.5f;
+                    painter.lineCap = LineCap.Round;
+                    painter.BeginPath();
+                    painter.MoveTo(groundScreen);
+                    painter.LineTo(targetScreen);
+                    painter.Stroke();
+                    painter.strokeColor = placementColor;
+                    painter.lineWidth = 1.5f;
+                    painter.BeginPath();
+                    painter.MoveTo(groundScreen);
+                    painter.LineTo(targetScreen);
+                    painter.Stroke();
+                    painter.fillColor = placementColor;
+                    painter.BeginPath();
+                    AddCircle(painter, groundScreen, 2.5f);
+                    painter.Fill();
+                }
+                if (hasTarget)
+                {
+                    painter.strokeColor = handleFillColor;
+                    painter.lineWidth = 3.5f;
+                    painter.BeginPath();
+                    AddCircle(painter, targetScreen, 5f);
+                    painter.Stroke();
+                    painter.strokeColor = placementColor;
+                    painter.lineWidth = 2f;
+                    painter.BeginPath();
+                    AddCircle(painter, targetScreen, 5f);
+                    painter.Stroke();
+                }
             }
         }
 

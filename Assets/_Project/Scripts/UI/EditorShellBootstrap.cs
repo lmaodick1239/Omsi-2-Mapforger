@@ -5210,6 +5210,9 @@ namespace OmsiMapEditor.UI
                     ShowRoadGuides(onGuide);
                 }
                 mapCanvas.SetRoadPreview(null, true, null, join?.Position(currentSummary.TileSizeMeters) ?? port?.Position ?? onGuide, null);
+                var cursorPoint = join?.Position(currentSummary.TileSizeMeters) ?? port?.Position ?? onGuide ?? roadPointer.Value;
+                var cursorHeight = join?.Height ?? port?.Height ?? (roadPanel.HeightMode == OmsiRoadHeightMode.Manual ? roadPanel.EndHeight : null);
+                mapCanvas.SetRoadCursor(cursorPoint, cursorHeight);
                 roadPanel.ShowPlan(join != null
                     ? Loc.T("roadbuild.plan.continue", ("id", join.Spline.Id), ("end", join.AtEnd ? "end" : "start"))
                     : port != null
@@ -5224,6 +5227,7 @@ namespace OmsiMapEditor.UI
             {
                 // Right after a click the pointer still rests on the new start.
                 mapCanvas.SetRoadPreview(null, true, null, null, roadStart);
+                mapCanvas.SetRoadCursor(roadStart, roadStartHeight);
                 roadPanel.ShowPlan(Loc.T("roadbuild.plan.next"), false);
                 return;
             }
@@ -5232,6 +5236,7 @@ namespace OmsiMapEditor.UI
                 // Curved: first the control point the road leaves towards.
                 var control = ControlPointAt(roadPointer.Value);
                 mapCanvas.SetRoadPreview(null, true, null, null, roadStart);
+                mapCanvas.SetRoadCursor(control, roadPanel.HeightMode == OmsiRoadHeightMode.Manual ? roadPanel.EndHeight : null);
                 ShowRoadGuides(roadStartHeading.HasValue ? (OmsiMapPoint?)null : control, new[] { roadStart, control });
                 roadPanel.ShowPlan(Loc.T("roadbuild.plan.control"), false);
                 return;
@@ -5269,6 +5274,7 @@ namespace OmsiMapEditor.UI
             }
             mapCanvas.SetRoadPreview(pieces, !plan.HasErrors && roadPanel.Profile != null, issues,
                 endJoin?.Position(currentSummary.TileSizeMeters) ?? endPort?.Position, roadStart, heights);
+            mapCanvas.SetRoadCursor(planEnd, plan.Pieces.Count > 0 ? plan.EndHeight : (roadPanel.HeightMode == OmsiRoadHeightMode.Manual ? roadPanel.EndHeight : null));
             FindJunction(plan, planEnd, endJoin, endPort, out var tee, out var crossings);
             var meets = string.Empty;
             if (crossings.Count == 1)
@@ -5351,7 +5357,7 @@ namespace OmsiMapEditor.UI
                 roadStartHeading = join?.OutwardHeadingDegrees ?? port?.OutwardHeadingDegrees ?? (join == null && port == null ? PathTrafficHeadingAt(roadStart) : null);
                 roadStartHeight = join?.Height ?? port?.Height;
                 if (join == null && port == null && roadPanel.HeightMode == OmsiRoadHeightMode.Manual)
-                    roadStartHeight = roadTerrain != null && roadTerrain.TryGetHeight(point.X, point.Y, out var ground) ? ground : roadPanel.EndHeight;
+                    roadStartHeight = roadPanel.EndHeight ?? (roadTerrain != null && roadTerrain.TryGetHeight(point.X, point.Y, out var ground) ? ground : (double?)null);
                 if (roadPanel.HeightMode == OmsiRoadHeightMode.Manual && roadStartHeight.HasValue)
                     roadPanel.SuggestEndHeight(roadStartHeight.Value);
                 // A free start takes its right angles from a road nearby, else from north.
