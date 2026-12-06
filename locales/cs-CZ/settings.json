@@ -54,5 +54,12 @@
   "settings.visibility_radius.hint": "Omezuje vykreslování dlaždic, silnic a objektů kolem středu 3D pohledu, aby zobrazení velkých map zůstalo plynulé.",
   "@settings.visibility_radius.hint": "Hover tooltip on the visibility radius row in Settings > General",
   "settings.visibility_limit_2d": "Omezit i 2D pohled shora",
-  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well"
+  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well",
+  "settings.object_visible_only": "Načítat jen viditelné objekty",
+  "settings.object_visible_only.hint": "Načítá jen objekty v aktuálním pohledu kamery a sousedních dlaždicích místo celé mapy.",
+  "settings.object_zoom_threshold.label": "Práh přiblížení objektů ve 2D",
+  "settings.object_zoom_threshold.hint": "Ve 2D pohledu odloží načítání a vykreslování 3D objektů při oddálení nad toto měřítko. 3D pohled objekty načítá vždy.",
+  "settings.object_zoom_threshold.always": "Vždy",
+  "settings.object_texture_size.label": "Rozlišení textur objektů",
+  "settings.object_texture_size.hint": "Maximální rozměr hrany dekódovaných textur objektů. Nižší hodnoty se načítají rychleji a šetří paměť."
 }

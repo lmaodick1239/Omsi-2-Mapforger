@@ -79,6 +79,11 @@ namespace OmsiMapEditor.UI
         private PopupField<int> visibilityRadiusDropdown;
         private int visibilityRadiusTiles = TileVisibilitySettings.DefaultRadiusTiles;
         private bool visibilityLimitTopDown;
+        private PopupField<float> objectZoomThresholdDropdown;
+        private float objectZoomThresholdMpp = ObjectLoadingSettings.DefaultZoomThresholdMetersPerPixel;
+        private bool objectLoadVisibleOnly = ObjectLoadingSettings.DefaultLoadVisibleOnly;
+        private PopupField<int> objectTextureSizeDropdown;
+        private int objectMaxTextureSize = ObjectLoadingSettings.DefaultMaxTextureSize;
 
         /// <summary>Calculates and sets the panel scale (Windows dpi, "Interface size", default factor, window limit).</summary>
         private void ApplyInterfaceScale()
@@ -195,6 +200,11 @@ namespace OmsiMapEditor.UI
             var topDownToggle = new Toggle { name = "settings-visibility-limit-2d" };
             topDownToggle.AddToClassList("form-toggle");
             body.Add(topDownToggle);
+            var objectVisibleOnlyToggle = new Toggle { name = "settings-object-visible-only" };
+            objectVisibleOnlyToggle.AddToClassList("form-toggle");
+            body.Add(objectVisibleOnlyToggle);
+            var objectZoomSlot = SettingsDropdownRow(body, "settings-object-zoom-label", "settings.object_zoom_threshold.label", "settings-object-zoom-list");
+            var objectTexSizeSlot = SettingsDropdownRow(body, "settings-object-tex-size-label", "settings.object_texture_size.label", "settings-object-tex-size-list");
             SettingsHeading(body, "settings-content-heading", "settings.section.content");
             var dlcToggle = new Toggle { name = "settings-hide-dlc" };
             dlcToggle.AddToClassList("form-toggle");
@@ -232,6 +242,7 @@ namespace OmsiMapEditor.UI
             SetUpInterfaceSizeSetting(root);
             SetUpInspectorEdgeSetting(root);
             SetUpVisibilitySetting(visibilityRadiusSlot, topDownToggle);
+            SetUpObjectLoadingSettings(objectVisibleOnlyToggle, objectZoomSlot, objectTexSizeSlot);
             var menuItem = root.Q<Button>("settings-menu-item");
             var fileMenu = root.Q<VisualElement>("file-menu");
             if (menuItem != null)
@@ -388,11 +399,101 @@ namespace OmsiMapEditor.UI
             LocBindings.Text(topDownToggle, "settings.visibility_limit_2d");
         }
 
+        private void SetUpObjectLoadingSettings(Toggle visibleOnlyToggle, VisualElement zoomSlot, VisualElement texSizeSlot)
+        {
+            objectLoadVisibleOnly = PlayerPrefs.GetInt(ObjectLoadingSettings.LoadVisibleOnlyKey, ObjectLoadingSettings.DefaultLoadVisibleOnly ? 1 : 0) != 0;
+            objectZoomThresholdMpp = ObjectLoadingSettings.NormalizeZoomThreshold(
+                PlayerPrefs.GetFloat(ObjectLoadingSettings.ZoomThresholdKey, ObjectLoadingSettings.DefaultZoomThresholdMetersPerPixel));
+            objectMaxTextureSize = ObjectLoadingSettings.NormalizeMaxTextureSize(
+                PlayerPrefs.GetInt(ObjectLoadingSettings.MaxTextureSizeKey, ObjectLoadingSettings.DefaultMaxTextureSize));
+
+            visibleOnlyToggle.SetValueWithoutNotify(objectLoadVisibleOnly);
+            visibleOnlyToggle.RegisterValueChangedCallback(change =>
+            {
+                objectLoadVisibleOnly = change.newValue;
+                PlayerPrefs.SetInt(ObjectLoadingSettings.LoadVisibleOnlyKey, objectLoadVisibleOnly ? 1 : 0);
+                PlayerPrefs.Save();
+                ApplyObjectLoadingSettings();
+            });
+            LocBindings.Text(visibleOnlyToggle, "settings.object_visible_only");
+            LocBindings.Tooltip(visibleOnlyToggle, "settings.object_visible_only.hint");
+
+            objectZoomThresholdDropdown = new PopupField<float>
+            {
+                choices = ObjectLoadingSettings.AllowedZoomThresholds.ToList(),
+                formatListItemCallback = FormatObjectZoomThreshold
+            };
+            objectZoomThresholdDropdown.SetValueWithoutNotify(objectZoomThresholdMpp);
+            objectZoomThresholdDropdown.AddToClassList("new-map-dropdown");
+            objectZoomThresholdDropdown.AddToClassList("settings-dropdown");
+            objectZoomThresholdDropdown.RegisterValueChangedCallback(change =>
+            {
+                if (Math.Abs(objectZoomThresholdMpp - change.newValue) < 0.01f)
+                    return;
+                objectZoomThresholdMpp = change.newValue;
+                PlayerPrefs.SetFloat(ObjectLoadingSettings.ZoomThresholdKey, objectZoomThresholdMpp);
+                PlayerPrefs.Save();
+                ApplyObjectLoadingSettings();
+            });
+            zoomSlot.Add(objectZoomThresholdDropdown);
+            LocBindings.Tooltip(zoomSlot.parent, "settings.object_zoom_threshold.hint");
+
+            objectTextureSizeDropdown = new PopupField<int>
+            {
+                choices = ObjectLoadingSettings.AllowedMaxTextureSizes.ToList(),
+                formatListItemCallback = FormatObjectTextureSize,
+                formatSelectedValueCallback = FormatObjectTextureSize
+            };
+            objectTextureSizeDropdown.SetValueWithoutNotify(objectMaxTextureSize);
+            objectTextureSizeDropdown.AddToClassList("new-map-dropdown");
+            objectTextureSizeDropdown.AddToClassList("settings-dropdown");
+            objectTextureSizeDropdown.RegisterValueChangedCallback(change =>
+            {
+                if (objectMaxTextureSize == change.newValue)
+                    return;
+                objectMaxTextureSize = change.newValue;
+                PlayerPrefs.SetInt(ObjectLoadingSettings.MaxTextureSizeKey, objectMaxTextureSize);
+                PlayerPrefs.Save();
+                ApplyObjectLoadingSettings();
+            });
+            texSizeSlot.Add(objectTextureSizeDropdown);
+            LocBindings.Tooltip(texSizeSlot.parent, "settings.object_texture_size.hint");
+
+            RefreshVisibilityRadiusChoices();
+        }
+
+        private static string FormatObjectZoomThreshold(float metersPerPixel)
+        {
+            if (metersPerPixel <= ObjectLoadingSettings.AlwaysLoadThreshold)
+            {
+                var always = Loc.T("settings.object_zoom_threshold.always");
+                return string.IsNullOrEmpty(always) || always.IndexOf('<') >= 0 ? "Always" : always;
+            }
+            return metersPerPixel.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " m/px";
+        }
+
+        private static string FormatObjectTextureSize(int size)
+        {
+            return size.ToString(System.Globalization.CultureInfo.InvariantCulture) + " px";
+        }
+
+        private void ApplyObjectLoadingSettings()
+        {
+            if (objectRenderer == null)
+                return;
+            objectRenderer.LoadVisibleOnly = objectLoadVisibleOnly;
+            objectRenderer.ZoomThresholdMetersPerPixel = objectZoomThresholdMpp;
+            objectRenderer.MaxTextureSize = objectMaxTextureSize;
+            objectRenderer.OnLoadingSettingsChanged();
+        }
+
         private void RefreshVisibilityRadiusChoices()
         {
             // Assigning the formatter refreshes the displayed text without changing the selection.
             if (visibilityRadiusDropdown != null)
                 visibilityRadiusDropdown.formatSelectedValueCallback = FormatVisibilityRadius;
+            if (objectZoomThresholdDropdown != null)
+                objectZoomThresholdDropdown.formatSelectedValueCallback = FormatObjectZoomThreshold;
         }
 
         private static string FormatVisibilityRadius(int radius)
@@ -415,6 +516,7 @@ namespace OmsiMapEditor.UI
         private void ApplyVisibilityLimit()
         {
             mapCanvas?.SetVisibilityLimit(visibilityRadiusTiles, visibilityLimitTopDown);
+            ApplyObjectLoadingSettings();
             SyncRendererVisibilityWindows();
         }
 

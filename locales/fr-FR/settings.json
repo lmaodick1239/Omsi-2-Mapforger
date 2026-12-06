@@ -54,5 +54,12 @@
   "settings.visibility_radius.hint": "Limite l'affichage des tuiles, des routes et des objets autour du centre de la vue 3D pour que les grandes cartes restent fluides.",
   "@settings.visibility_radius.hint": "Hover tooltip on the visibility radius row in Settings > General",
   "settings.visibility_limit_2d": "Limiter aussi la vue de dessus en 2D",
-  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well"
+  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well",
+  "settings.object_visible_only": "Charger uniquement les objets visibles",
+  "settings.object_visible_only.hint": "Charge uniquement les objets dans la vue actuelle et les tuiles voisines au lieu de toute la carte.",
+  "settings.object_zoom_threshold.label": "Seuil de zoom des objets en 2D",
+  "settings.object_zoom_threshold.hint": "En vue 2D, diffère le chargement et l'affichage des objets 3D au-delà de cette échelle. La vue 3D charge toujours les objets.",
+  "settings.object_zoom_threshold.always": "Toujours",
+  "settings.object_texture_size.label": "Résolution des textures d'objets",
+  "settings.object_texture_size.hint": "Taille maximale d'un côté pour les textures d'objets décodées. Des valeurs plus basses chargent plus vite et consomment moins de mémoire."
 }

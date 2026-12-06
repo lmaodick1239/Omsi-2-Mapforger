@@ -6,5 +6,9 @@
   "world.objects.failed": "Impossibile leggere gli oggetti: {reason}",
   "@world.objects.failed": "{reason} is a message from the system, in English",
   "world.objects.ready": "Modelli di oggetti pronti: {kinds, plural, one {# tipo} other {# tipi}}, {textures, plural, one {# struttura} other {# texture}}{problems, plural, =0 {} one {; problemi: #, vedi il registro} other {; problemi: #, vedi il registro}}.",
-  "@world.objects.ready": "{first} is a message of MapWorks in English"
+  "@world.objects.ready": "{first} is a message of MapWorks in English",
+  "loading.progress.title": "Caricamento risorse...",
+  "loading.progress.ground": "Terreno: {tiles} / {totalTiles} tile, {textures} / {totalTextures} texture",
+  "loading.progress.objects": "Oggetti: {uploaded} / {total} pronti ({read} letti), {textures} texture",
+  "loading.progress.masks": "Caricamento maschere texture del terreno..."
 }

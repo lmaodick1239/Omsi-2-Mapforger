@@ -370,6 +370,7 @@ namespace OmsiMapEditor.UI
             SetUpLocalization(root);
             SetUpMenuPlacement(root);
             SetUpSettings(root);
+            CreateLoadingProgressPopup(root);
             SetUpContentFolders(root);
             SetUpParkList(root);
             SetUpTimetable(root);
@@ -882,11 +883,130 @@ namespace OmsiMapEditor.UI
             }
         }
 
+        private VisualElement loadingProgressPopup;
+        private Label loadingProgressTitle;
+        private Label loadingProgressPercent;
+        private VisualElement loadingProgressFill;
+        private Label loadingProgressDetail;
+
+        private void CreateLoadingProgressPopup(VisualElement root)
+        {
+            var workspace = root?.Q<VisualElement>("workspace");
+            if (workspace == null)
+                return;
+            loadingProgressPopup = new VisualElement { name = "loading-progress-popup", pickingMode = PickingMode.Ignore };
+            loadingProgressPopup.AddToClassList("loading-progress-popup");
+            loadingProgressPopup.style.display = DisplayStyle.None;
+
+            var header = new VisualElement { pickingMode = PickingMode.Ignore };
+            header.AddToClassList("loading-progress-header");
+            loadingProgressTitle = new Label { pickingMode = PickingMode.Ignore };
+            loadingProgressTitle.AddToClassList("loading-progress-title");
+            loadingProgressPercent = new Label { pickingMode = PickingMode.Ignore };
+            loadingProgressPercent.AddToClassList("loading-progress-percent");
+            header.Add(loadingProgressTitle);
+            header.Add(loadingProgressPercent);
+
+            var track = new VisualElement { pickingMode = PickingMode.Ignore };
+            track.AddToClassList("loading-progress-track");
+            loadingProgressFill = new VisualElement { pickingMode = PickingMode.Ignore };
+            loadingProgressFill.AddToClassList("loading-progress-fill");
+            track.Add(loadingProgressFill);
+
+            loadingProgressDetail = new Label { pickingMode = PickingMode.Ignore };
+            loadingProgressDetail.AddToClassList("loading-progress-detail");
+
+            loadingProgressPopup.Add(header);
+            loadingProgressPopup.Add(track);
+            loadingProgressPopup.Add(loadingProgressDetail);
+            workspace.Add(loadingProgressPopup);
+        }
+
+        private void UpdateLoadingProgressPopup()
+        {
+            if (loadingProgressPopup == null)
+                return;
+            var groundProgress = groundRenderer != null ? groundRenderer.GetLoadingProgress() : default;
+            var objectProgress = objectRenderer != null ? objectRenderer.GetLoadingProgress() : default;
+            if (!groundProgress.Active && !objectProgress.Active)
+            {
+                loadingProgressPopup.style.display = DisplayStyle.None;
+                return;
+            }
+
+            loadingProgressPopup.style.display = DisplayStyle.Flex;
+            var details = new List<string>(2);
+            float fraction;
+            var indeterminate = false;
+
+            if (groundProgress.Active)
+            {
+                if (groundProgress.Indeterminate)
+                {
+                    indeterminate = true;
+                    details.Add(Loc.T("loading.progress.masks"));
+                }
+                else
+                {
+                    var groundTotal = Math.Max(1, groundProgress.Total + groundProgress.SecondaryTotal);
+                    var groundDone = Math.Min(groundTotal, groundProgress.Completed + groundProgress.SecondaryCompleted);
+                    details.Add(Loc.T("loading.progress.ground",
+                        ("tiles", groundProgress.Completed), ("totalTiles", groundProgress.Total),
+                        ("textures", groundProgress.SecondaryCompleted), ("totalTextures", groundProgress.SecondaryTotal)));
+                    fraction = (float)groundDone / groundTotal;
+                    if (!objectProgress.Active)
+                    {
+                        SetLoadingProgressBar(Loc.T("loading.progress.title"), fraction, false, details);
+                        return;
+                    }
+                }
+            }
+
+            if (objectProgress.Active)
+            {
+                var total = Math.Max(1, objectProgress.Total);
+                // Weight worker reads (40%) + GPU uploads (60%) for smooth real progress.
+                var readFrac = Math.Min(1f, (float)objectProgress.SecondaryCompleted / total);
+                var uploadFrac = Math.Min(1f, (float)objectProgress.Completed / total);
+                fraction = 0.4f * readFrac + 0.6f * uploadFrac;
+                details.Add(Loc.T("loading.progress.objects",
+                    ("uploaded", objectProgress.Completed), ("total", objectProgress.Total),
+                    ("read", objectProgress.SecondaryCompleted), ("textures", objectProgress.ResidentTextures)));
+                SetLoadingProgressBar(Loc.T("loading.progress.title"), fraction, false, details);
+                return;
+            }
+
+            SetLoadingProgressBar(Loc.T("loading.progress.title"), 0f, indeterminate, details);
+        }
+
+        private void SetLoadingProgressBar(string title, float fraction, bool indeterminate, List<string> details)
+        {
+            loadingProgressTitle.text = title;
+            var clamped = Mathf.Clamp01(fraction);
+            if (indeterminate)
+            {
+                var pulse = Mathf.PingPong(Time.unscaledTime * 0.7f, 0.7f) + 0.2f;
+                loadingProgressPercent.text = "...";
+                loadingProgressFill.style.width = Length.Percent(pulse * 100f);
+            }
+            else
+            {
+                loadingProgressPercent.text = Mathf.RoundToInt(clamped * 100f).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+                loadingProgressFill.style.width = Length.Percent(clamped * 100f);
+            }
+            loadingProgressDetail.text = string.Join("\n", details);
+        }
+
         private void SyncRendererVisibilityWindows()
         {
             var window = mapCanvas?.CurrentVisibilityWindow() ?? TileVisibilityWindow.Unlimited;
             groundRenderer?.SetVisibilityWindow(window);
-            objectRenderer?.SetVisibilityWindow(window);
+            if (objectRenderer != null)
+            {
+                objectRenderer.SetVisibilityWindow(window);
+                if (mapCanvas != null)
+                    objectRenderer.CurrentMetersPerPixel = mapCanvas.MetersPerPixel;
+            }
         }
 
         /// <summary>Keeps the ground camera on the screen rectangle and view of the map view.</summary>
@@ -954,6 +1074,7 @@ namespace OmsiMapEditor.UI
                 }
                 using (PerformanceProfiler.Active.Scope(ProfilerScopeId.ShellVisibilitySync))
                     SyncRendererVisibilityWindows();
+                UpdateLoadingProgressPopup();
             }
         }
 

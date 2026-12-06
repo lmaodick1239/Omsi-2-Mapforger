@@ -54,5 +54,12 @@
   "settings.visibility_radius.hint": "Ogranicza wyświetlanie kafelków, dróg i obiektów wokół środka widoku 3D, aby duże mapy działały płynnie.",
   "@settings.visibility_radius.hint": "Hover tooltip on the visibility radius row in Settings > General",
   "settings.visibility_limit_2d": "Ogranicz także widok 2D z góry",
-  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well"
+  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well",
+  "settings.object_visible_only": "Wczytuj tylko widoczne obiekty",
+  "settings.object_visible_only.hint": "Wczytuje tylko obiekty w bieżącym widoku kamery i sąsiednich kafelkach zamiast całej mapy.",
+  "settings.object_zoom_threshold.label": "Próg zbliżenia obiektów w 2D",
+  "settings.object_zoom_threshold.hint": "W widoku 2D odkłada wczytywanie i rysowanie obiektów 3D po oddaleniu powyżej tej skali. Widok 3D zawsze wczytuje obiekty.",
+  "settings.object_zoom_threshold.always": "Zawsze",
+  "settings.object_texture_size.label": "Rozdzielczość tekstur obiektów",
+  "settings.object_texture_size.hint": "Maksymalna długość krawędzi dekodowanych tekstur obiektów. Niższe wartości wczytują się szybciej i zużywają mniej pamięci."
 }

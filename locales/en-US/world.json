@@ -6,5 +6,13 @@
   "world.objects.failed": "Objects could not be read: {reason}",
   "@world.objects.failed": "{reason} is a message from the system, in English",
   "world.objects.ready": "Object models ready: {kinds, plural, one {# kind} other {# kinds}}, {textures, plural, one {# texture} other {# textures}}{problems, plural, =0 {} one {; problems: #, see the log} other {; problems: #, see the log}}.",
-  "@world.objects.ready": "{first} is a message of MapWorks in English"
+  "@world.objects.ready": "{first} is a message of MapWorks in English",
+  "loading.progress.title": "Loading assets...",
+  "@loading.progress.title": "Header of the floating loading progress popup while ground, objects, or textures load",
+  "loading.progress.ground": "Ground: {tiles} / {totalTiles} tiles, {textures} / {totalTextures} textures",
+  "@loading.progress.ground": "Detail line in the loading progress popup while ground terrain and textures are reading or building",
+  "loading.progress.objects": "Objects: {uploaded} / {total} ready ({read} read), {textures} textures",
+  "@loading.progress.objects": "Detail line in the loading progress popup while scenery objects and textures load",
+  "loading.progress.masks": "Loading ground texture masks...",
+  "@loading.progress.masks": "Detail line in the loading progress popup while tile texture masks decode"
 }

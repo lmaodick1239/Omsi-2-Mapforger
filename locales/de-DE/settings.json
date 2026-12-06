@@ -42,5 +42,12 @@
   "settings.visibility_radius.label": "Sichtweite (Kacheln)",
   "settings.visibility_radius.unlimited": "Unbegrenzt",
   "settings.visibility_radius.hint": "Begrenzt gerenderte Kacheln, Straßen und Objekte um den Blickpunkt in 3D, damit große Karten flüssig bleiben.",
-  "settings.visibility_limit_2d": "Auch in der 2D-Draufsicht begrenzen"
+  "settings.visibility_limit_2d": "Auch in der 2D-Draufsicht begrenzen",
+  "settings.object_visible_only": "Nur sichtbare Objekte laden",
+  "settings.object_visible_only.hint": "Lädt nur Szenerieobjekte im aktuellen Sichtbereich und angrenzenden Kacheln statt der gesamten Karte.",
+  "settings.object_zoom_threshold.label": "2D-Objekt-Zoomschwelle",
+  "settings.object_zoom_threshold.hint": "In der 2D-Ansicht werden 3D-Objekte erst geladen und gezeichnet, wenn näher als dieser Maßstab herangezoomt wird. Die 3D-Ansicht lädt immer Objekte.",
+  "settings.object_zoom_threshold.always": "Immer",
+  "settings.object_texture_size.label": "Objekttextur-Auflösung",
+  "settings.object_texture_size.hint": "Maximale Kantenlänge für dekodierte Objekttexturen. Kleinere Werte laden schneller und brauchen weniger Speicher."
 }

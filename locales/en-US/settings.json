@@ -57,5 +57,19 @@
   "settings.visibility_radius.hint": "Limits rendered tiles, roads and objects around the view center in 3D to keep large maps smooth.",
   "@settings.visibility_radius.hint": "Hover tooltip on the visibility radius row in Settings > General",
   "settings.visibility_limit_2d": "Also limit 2D top-down view",
-  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well"
+  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well",
+  "settings.object_visible_only": "Only load visible objects",
+  "@settings.object_visible_only": "Checkbox in Settings > General to load only objects in tiles visible to the camera plus a 1-tile prefetch ring",
+  "settings.object_visible_only.hint": "Loads only scenery objects in the current camera view and adjacent tiles instead of the entire map.",
+  "@settings.object_visible_only.hint": "Tooltip for the Only load visible objects toggle",
+  "settings.object_zoom_threshold.label": "2D object zoom threshold",
+  "@settings.object_zoom_threshold.label": "Label of the dropdown setting the 2D zoom threshold (in metres per pixel) above which 3D objects are deferred",
+  "settings.object_zoom_threshold.hint": "In 2D view, defer loading and drawing 3D objects while zoomed out beyond this scale. 3D view always loads objects.",
+  "@settings.object_zoom_threshold.hint": "Tooltip for the 2D object zoom threshold dropdown",
+  "settings.object_zoom_threshold.always": "Always",
+  "@settings.object_zoom_threshold.always": "Dropdown option meaning no zoom threshold (always load objects in 2D)",
+  "settings.object_texture_size.label": "Object texture resolution",
+  "@settings.object_texture_size.label": "Label of the dropdown setting the maximum edge length in pixels for decoded object textures",
+  "settings.object_texture_size.hint": "Maximum edge size for decoded object textures. Lower values load faster and use less memory.",
+  "@settings.object_texture_size.hint": "Tooltip for the Object texture resolution dropdown"
 }

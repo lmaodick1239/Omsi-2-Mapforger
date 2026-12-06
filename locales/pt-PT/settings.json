@@ -54,5 +54,12 @@
   "settings.visibility_radius.hint": "Limita as quadrículas, estradas e objetos desenhados à volta do centro da vista 3D para manter a fluidez em mapas grandes.",
   "@settings.visibility_radius.hint": "Hover tooltip on the visibility radius row in Settings > General",
   "settings.visibility_limit_2d": "Limitar também a vista de cima em 2D",
-  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well"
+  "@settings.visibility_limit_2d": "Checkbox in Settings > General to apply the visibility radius to the 2D top-down view as well",
+  "settings.object_visible_only": "Carregar apenas objetos visíveis",
+  "settings.object_visible_only.hint": "Carrega apenas os objetos na vista atual e nas quadrículas adjacentes em vez de todo o mapa.",
+  "settings.object_zoom_threshold.label": "Limite de zoom de objetos em 2D",
+  "settings.object_zoom_threshold.hint": "Na vista 2D, adia o carregamento e desenho de objetos 3D ao afastar além desta escala. A vista 3D carrega sempre objetos.",
+  "settings.object_zoom_threshold.always": "Sempre",
+  "settings.object_texture_size.label": "Resolução das texturas de objetos",
+  "settings.object_texture_size.hint": "Tamanho máximo de aresta para texturas de objetos descodificadas. Valores menores carregam mais rápido e usam menos memória."
 }
