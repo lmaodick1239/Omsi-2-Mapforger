@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 
@@ -90,11 +91,12 @@ namespace OmsiMapEditor.OMSI
 
         private readonly string installationRoot;
         private readonly Dictionary<string, OmsiObjectModel> models = new Dictionary<string, OmsiObjectModel>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, string> resolvedTextures = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, string> resolvedTextures;
 
-        public OmsiObjectModelCatalog(string installationRoot)
+        public OmsiObjectModelCatalog(string installationRoot, ConcurrentDictionary<string, string> sharedTexturePaths = null)
         {
             this.installationRoot = Path.GetFullPath(installationRoot);
+            resolvedTextures = sharedTexturePaths ?? new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         }
 
         /// <summary>Problems met while reading, such as missing meshes or textures.</summary>
