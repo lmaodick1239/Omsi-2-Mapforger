@@ -763,6 +763,100 @@ namespace OmsiMapEditor.OMSI
         // Splines explicitly aligned with "Terrain to spline" in this session, in order (last wins over preexisting nearby splines on subsequent reshapes).
         private readonly List<int> terrainPrioritySplines = new List<int>();
 
+        /// <summary>True when <paramref name="spline"/> is hooked to terrain alignment (either via [spline_terrain_align] or "Terrain to spline").</summary>
+        public bool IsTerrainHooked(OmsiSplineRecord spline)
+        {
+            return spline != null && (spline.AlignsTerrain || terrainPrioritySplines.Contains(spline.Id));
+        }
+
+        /// <summary>
+        /// Unhooks <paramref name="spline"/> from terrain alignment while keeping the terrain at its current height:
+        /// removes it from the session's priority-spline list, bakes the current terrain around it into the shaped base,
+        /// and strips any [spline_terrain_align] / [spline_terrain_align_2] records. Returns an undoable spline change
+        /// when tile/terrain files were edited, or null when only the in-memory priority hook was cleared (check <paramref name="unhooked"/>).
+        /// </summary>
+        public OmsiSplineChange UnhookSplineTerrain(OmsiMapSummary summary, OmsiTileSummary splineTile, OmsiSplineRecord spline, out bool unhooked)
+        {
+            if (summary == null)
+                throw new ArgumentNullException(nameof(summary));
+            if (splineTile == null)
+                throw new ArgumentNullException(nameof(splineTile));
+            if (spline == null)
+                throw new ArgumentNullException(nameof(spline));
+            var removedPriority = terrainPrioritySplines.Remove(spline.Id);
+            if (!spline.AlignsTerrain)
+            {
+                unhooked = removedPriority;
+                return null;
+            }
+            var workspace = RequireWorkspace();
+            var files = new EditedFiles(workspace);
+            var tileFile = files.Tile(splineTile.FileName);
+            var position = tileFile.Records.FindIndex(record =>
+                (record.Name.Equals("spline", StringComparison.OrdinalIgnoreCase) || record.Name.Equals("spline_h", StringComparison.OrdinalIgnoreCase)) &&
+                record.TryGetInt(2, out var id) && id == spline.Id);
+            if (position < 0)
+                throw new InvalidOperationException("Spline " + spline.Id + " was not found in " + splineTile.FileName + ".");
+
+            var removedRecord = false;
+            var index = position + 1;
+            while (index < tileFile.Records.Count && (IsAlignment(tileFile.Records[index].Name) || IsModifier(tileFile.Records[index].Name)))
+            {
+                if (IsAlignment(tileFile.Records[index].Name))
+                {
+                    tileFile.RemoveRecord(tileFile.Records[index]);
+                    removedRecord = true;
+                }
+                else
+                    index++;
+            }
+            if (!removedRecord)
+            {
+                unhooked = removedPriority;
+                return null;
+            }
+
+            var change = new OmsiSplineChange(OmsiSplineChangeKind.TerrainAlignment) { AffectsTerrain = false };
+            change.SplineIds.Add(spline.Id);
+            change.Tiles.Add(splineTile);
+            files.Collect(change.Files);
+
+            // Bake current terrain heights around the spline into ShapedTerrainPath so future reshapes keep the height.
+            var size = summary.TileSizeMeters;
+            var profile = ShapeCatalogs().Get(spline.AssetPath);
+            var road = new OmsiShapedRoad(splineTile, spline, profile, size);
+            var reach = TerrainShape.MaximumReachMeters + TerrainShape.ShoulderMeters + 30.0;
+            foreach (var tile in summary.Tiles)
+            {
+                if (!tile.IsAvailable)
+                    continue;
+                var west = tile.X * size;
+                var south = tile.Y * size;
+                if (road.MaxX + road.HalfWidth + reach < west || road.MinX - road.HalfWidth - reach > west + size ||
+                    road.MaxY + road.HalfWidth + reach < south || road.MinY - road.HalfWidth - reach > south + size)
+                    continue;
+                var terrainPath = OmsiRelativePath.Normalize(tile.FileName) + ".terrain";
+                if (!workspace.FileExists(terrainPath))
+                    continue;
+                var current = workspace.ReadAllBytes(terrainPath);
+                var shapedPath = ShapedTerrainPath(terrainPath);
+                var shapedBefore = workspace.IsModified(shapedPath) ? workspace.ReadAllBytes(shapedPath) : null;
+                if (shapedBefore != null && SameBytes(shapedBefore, current))
+                    continue;
+                change.Files.Add(new OmsiObjectChange.FileState { RelativePath = shapedPath, Before = shapedBefore, After = current });
+            }
+
+            var chains = ChainsFor(summary, change.SplineIds);
+            WriteFiles(change.Files, false);
+            FinishSplineStep(summary, change, () =>
+            {
+                RefreshSplines(summary, change);
+                KeepChains(summary, change, chains, change.SplineIds);
+            });
+            unhooked = true;
+            return change;
+        }
+
         /// <summary>
         /// Directly shapes the terrain around any spline (original or newly built), overriding preexisting terrain-to-spline
         /// shaping of other nearby splines so the selected spline takes over. One undoable terrain step, or null when nothing changed.

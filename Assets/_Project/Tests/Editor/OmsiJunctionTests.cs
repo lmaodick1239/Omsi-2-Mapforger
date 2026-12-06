@@ -305,6 +305,27 @@ namespace OmsiMapEditor.Tests
             Assert.AreEqual(1.95f, SampleCenter(), 0.05f);
             session.Redo(summary, change);
             Assert.AreEqual(5.95f, SampleCenter(), 0.05f);
+
+            // Unhooking the priority spline detaches it while preserving the ~5.95 m terrain height.
+            Assert.IsTrue(session.IsTerrainHooked(originalSpline));
+            var unhookOriginal = session.UnhookSplineTerrain(summary, tile, originalSpline, out var unhookedOriginal);
+            Assert.IsTrue(unhookedOriginal);
+            Assert.IsNull(unhookOriginal);
+            Assert.IsFalse(session.IsTerrainHooked(originalSpline));
+            Assert.AreEqual(5.95f, SampleCenter(), 0.05f);
+
+            // Unhooking a built spline with [spline_terrain_align_2] removes the alignment record while keeping current terrain baked.
+            var builtSpline = tile.Splines.Find(s => s.Id != 10);
+            Assert.IsNotNull(builtSpline);
+            Assert.IsTrue(builtSpline.AlignsTerrain);
+            Assert.IsTrue(session.IsTerrainHooked(builtSpline));
+            var unhookBuilt = session.UnhookSplineTerrain(summary, tile, builtSpline, out var unhookedBuilt);
+            Assert.IsTrue(unhookedBuilt);
+            Assert.IsNotNull(unhookBuilt);
+            var refreshedBuilt = tile.Splines.Find(s => s.Id == builtSpline.Id);
+            Assert.IsFalse(refreshedBuilt.AlignsTerrain);
+            Assert.IsFalse(session.IsTerrainHooked(refreshedBuilt));
+            Assert.AreEqual(5.95f, SampleCenter(), 0.05f);
         }
 
         [Test]
