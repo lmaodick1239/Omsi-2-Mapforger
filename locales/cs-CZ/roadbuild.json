@@ -98,5 +98,6 @@
   "roadbuild.parking.done": "U silnice je {n} parkovacích míst; auta mohou zaparkovat v {in} z nich (ostatní leží příliš blízko konce kusu silnice). Ctrl+Z je vrátí zpět.",
   "roadbuild.parking.done_list": "U silnice je {n} parkovacích míst; auta mohou zaparkovat v {in} z nich (ostatní leží příliš blízko konce kusu silnice). Mapa neměla seznam zaparkovaných aut, proto byl napsán.",
   "roadbuild.path_type.chosen": "Typ cesty {name} vybrán, široký {width, number, 0.##} m.",
-  "roadbuild.path_type.failed": "Typ cesty nelze vytvořit: {reason}"
+  "roadbuild.path_type.failed": "Typ cesty nelze vytvořit: {reason}",
+  "roadbuild.status.fallback_no_junction": "(Umístěno bez křižovatky: {reason})"
 }

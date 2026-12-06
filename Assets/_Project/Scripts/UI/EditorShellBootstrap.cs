@@ -4424,9 +4424,15 @@ namespace OmsiMapEditor.UI
             return profile != null && profile.RightEdge > profile.LeftEdge ? Math.Max(-profile.LeftEdge, profile.RightEdge) : (double?)null;
         }
 
+        /// <summary>True when auto-junctions are enabled and not temporarily bypassed with Alt.</summary>
+        private bool RoadJunctionsActive()
+        {
+            return roadPanel != null && roadPanel.MakeJunctions && !Input.GetKey(KeyCode.LeftAlt) && !Input.GetKey(KeyCode.RightAlt);
+        }
+
         /// <summary>
         /// What a road to the target would meet (ADR 028, ADR 033): a road its end lies on and the roads it crosses on the
-        /// way; nothing when junctions are switched off or a profile is no road, and no T junction when the road ends on a
+        /// way; nothing when junctions are switched off (or Alt is held) or a profile is no road, and no T junction when the road ends on a
         /// free spline end or connection point. The crossings are found on the road as planned now; building plans each
         /// part again from the junction before it.
         /// </summary>
@@ -4435,7 +4441,7 @@ namespace OmsiMapEditor.UI
         {
             tee = null;
             crossings = new List<OmsiRoadCrossing>();
-            if (!roadPanel.MakeJunctions || plan.HasErrors || plan.Pieces.Count == 0 || roadPanel.Profile == null || !CanEdit)
+            if (!RoadJunctionsActive() || plan.HasErrors || plan.Pieces.Count == 0 || roadPanel.Profile == null || !CanEdit)
                 return;
             var profiles = RoadProfiles();
             if (!OmsiRoadJunctions.IsRoad(profiles.Get(roadPanel.Profile)))
@@ -4446,7 +4452,7 @@ namespace OmsiMapEditor.UI
             if (endJoin != null)
                 ignore.Add(endJoin.Spline.Id);
             if (endJoin == null && endPort == null)
-                tee = OmsiRoadJunctions.RoadAt(currentSummary, profiles, target.X, target.Y);
+                tee = OmsiRoadJunctions.RoadAt(currentSummary, profiles, target.X, target.Y, plan.EndHeight);
             foreach (var crossing in OmsiRoadJunctions.Crossings(currentSummary, profiles, plan, 1.0, ignore))
                 if (tee == null || crossing.Road.Spline.Id != tee.Spline.Id || crossing.Along < plan.LengthMeters - TeeReachMeters)
                     crossings.Add(crossing);
@@ -4651,7 +4657,7 @@ namespace OmsiMapEditor.UI
         /// <summary>True when a road joining a free spline end of another road differs in width from it, so a transition goes between them.</summary>
         private bool NeedsTransition(OmsiSplineEnd join, bool arriving)
         {
-            if (join == null || !roadPanel.MakeJunctions || roadPanel.Profile == null || !CanEdit ||
+            if (join == null || !RoadJunctionsActive() || roadPanel.Profile == null || !CanEdit ||
                 string.Equals(join.Spline.AssetPath?.Trim(), roadPanel.Profile.Trim(), StringComparison.OrdinalIgnoreCase))
                 return false;
             var arms = TransitionArms(join, arriving);
@@ -4706,9 +4712,9 @@ namespace OmsiMapEditor.UI
             }
         }
 
-        /// <summary>Builds the road with a transition at the free spline end it starts from, ends at, or both.</summary>
+        /// <summary>Builds the road with a transition at the free spline end it starts from, ends at, or both. Returns false when rolled back.</summary>
         /// <param name="earlier">Steps already taken for this click, such as a rounded corner; undone with the rest when a part fails.</param>
-        private void BuildWithTransitions(OmsiMapPoint target, OmsiSplineEnd endJoin, OmsiJunctionPort endPort, bool atStart, bool atEnd,
+        private bool BuildWithTransitions(OmsiMapPoint target, OmsiSplineEnd endJoin, OmsiJunctionPort endPort, bool atStart, bool atEnd,
             List<object> earlier = null)
         {
             var steps = earlier ?? new List<object>();
@@ -4721,7 +4727,11 @@ namespace OmsiMapEditor.UI
             {
                 var port = PlaceTransition(roadStartJoin, false, steps);
                 if (port == null)
-                    return;
+                {
+                    if (steps.Count > 0)
+                        RevertSteps(steps);
+                    return false;
+                }
                 start = port.Position;
                 startHeading = port.OutwardHeadingDegrees;
                 startHeight = port.Height;
@@ -4735,7 +4745,7 @@ namespace OmsiMapEditor.UI
                 if (port == null)
                 {
                     RevertSteps(steps);
-                    return;
+                    return false;
                 }
                 end = port.Position;
                 endJoin = null;
@@ -4745,7 +4755,7 @@ namespace OmsiMapEditor.UI
             if (change == null)
             {
                 RevertSteps(steps);
-                return;
+                return false;
             }
             PushSteps(steps, Loc.T("roadbuild.step.transitions", ("two", atStart && atEnd ? "yes" : "no")));
             var message = Loc.T("roadbuild.status.transitions", ("two", atStart && atEnd ? "yes" : "no"));
@@ -4753,10 +4763,11 @@ namespace OmsiMapEditor.UI
             {
                 EndRoad();
                 SetStatus(message);
-                return;
+                return true;
             }
             ContinueRoadFrom(change);
             SetStatus(message);
+            return true;
         }
 
         /// <summary>
@@ -4765,10 +4776,11 @@ namespace OmsiMapEditor.UI
         /// ends on gets a new T junction. Parallel roads given go across the roads they cross with crossroads of their own,
         /// as the second carriageway of a dual road does (ADR 051). All of it is one undo step; when a part of the road
         /// fails, the parts before it are taken back, and a parallel road that fails is left out with the reason shown.
+        /// Returns false when rolled back so the caller can fall back to placing the spline without junctions.
         /// </summary>
         /// <param name="earlier">Steps already taken for this click, such as a rounded corner; undone with the rest when a part fails.</param>
         /// <param name="parallels">The parallel roads to build across too, by side; null for none.</param>
-        private void BuildJunctions(OmsiMapPoint target, bool endsOnRoad, List<object> earlier = null, List<KeyValuePair<int, OmsiRoadPlan>> parallels = null)
+        private bool BuildJunctions(OmsiMapPoint target, bool endsOnRoad, List<object> earlier = null, List<KeyValuePair<int, OmsiRoadPlan>> parallels = null)
         {
             Snap(target, out var endJoin, out var endPort);
             var steps = earlier ?? new List<object>();
@@ -4778,7 +4790,7 @@ namespace OmsiMapEditor.UI
             var parts = new List<OmsiSplineChange>();
             if (!BuildAcross(roadStart, roadStartHeading, roadStartHeight, roadStartJoin?.Spline.Id, roadStartJoin?.AtEnd ?? false, target, endJoin?.Spline.Id,
                     endJoin?.AtEnd ?? false, endPort, endsOnRoad, steps, junctionIds, crossedIds, parts, out var tee, out var teeJunction))
-                return;
+                return false;
             var parallelNote = parallels != null ? BuildParallelsAcross(parallels, lastParallelEnds, steps, junctionIds) : string.Empty;
 
             if (tee != null)
@@ -4787,7 +4799,7 @@ namespace OmsiMapEditor.UI
                 EndRoad();
                 SetStatus(Loc.T("roadbuild.status.tee", ("hasCrossed", crossedIds.Count > 0 ? "yes" : "no"), ("splines", DescribeSplines(crossedIds)), ("spline", tee.Spline.Id),
                     ("junction", teeJunction.Id), ("note", parallelNote)));
-                return;
+                return true;
             }
             PushSteps(steps, DescribeJunctions(junctionIds.Count, false));
             var message = Loc.T("roadbuild.status.across", ("splines", DescribeSplines(crossedIds)), ("junctions", string.Join(", #", junctionIds)), ("note", parallelNote));
@@ -4795,10 +4807,11 @@ namespace OmsiMapEditor.UI
             {
                 EndRoad();
                 SetStatus(message);
-                return;
+                return true;
             }
             ContinueRoadFrom(parts[parts.Count - 1]);
             SetStatus(message);
+            return true;
         }
 
         /// <summary>
@@ -4882,7 +4895,8 @@ namespace OmsiMapEditor.UI
                 startJoinId = null;
             }
 
-            tee = endsOnRoad && endJoin == null && endPort == null ? OmsiRoadJunctions.RoadAt(currentSummary, profiles, target.X, target.Y) : null;
+            var finalEndPlan = PlanRoadBetween(start, startHeading, startHeight, StartJoin()?.OutwardGradientPercent, endJoin?.Position(currentSummary.TileSizeMeters) ?? endPort?.Position ?? target, endJoin, endPort);
+            tee = endsOnRoad && endJoin == null && endPort == null ? OmsiRoadJunctions.RoadAt(currentSummary, profiles, target.X, target.Y, finalEndPlan.HasErrors ? (double?)null : finalEndPlan.EndHeight) : null;
             var lastStartJoin = StartJoin();
             if (tee != null)
             {
@@ -4998,7 +5012,7 @@ namespace OmsiMapEditor.UI
                 ignore.Add(startJoin.Spline.Id);
             if (endJoin != null)
                 ignore.Add(endJoin.Spline.Id);
-            var tee = endsOnRoad ? OmsiRoadJunctions.RoadAt(currentSummary, profiles, target.X, target.Y) : null;
+            var tee = endsOnRoad ? OmsiRoadJunctions.RoadAt(currentSummary, profiles, target.X, target.Y, plan.EndHeight) : null;
             foreach (var crossing in OmsiRoadJunctions.Crossings(currentSummary, profiles, plan, 1.0, ignore))
                 if (tee == null || crossing.Road.Spline.Id != tee.Spline.Id || crossing.Along < plan.LengthMeters - TeeReachMeters)
                     return crossing;
@@ -5322,6 +5336,7 @@ namespace OmsiMapEditor.UI
                 FindJunction(plan, end, endJoin, endPort, out var tee, out var crossings);
                 var transitionAtStart = NeedsTransition(roadStartJoin, false);
                 var transitionAtEnd = NeedsTransition(endJoin, true);
+                string junctionFallbackNote = null;
                 if (tee != null || crossings.Count > 0 || transitionAtStart || transitionAtEnd)
                 {
                     // A corner is rounded first; the parts are then planned again from the end of its arc, in line with the road.
@@ -5339,29 +5354,41 @@ namespace OmsiMapEditor.UI
                         ? ParallelPlans(plan)
                         : null;
                     roundCorners = false;
+                    var junctionBuilt = false;
                     try
                     {
                         if (tee != null || crossings.Count > 0)
-                            BuildJunctions(end, tee != null, corner, parallelsAcross);
+                            junctionBuilt = BuildJunctions(end, tee != null, corner, parallelsAcross);
                         else
-                            BuildWithTransitions(end, endJoin, endPort, transitionAtStart, transitionAtEnd, corner);
+                            junctionBuilt = BuildWithTransitions(end, endJoin, endPort, transitionAtStart, transitionAtEnd, corner);
                     }
                     finally
                     {
                         roundCorners = true;
                     }
-                    // When a part failed, the corner was taken back with it; the road goes on from where it was.
-                    if (corner != null && corner.Count > 0 && !SplineExists(((OmsiSplineChange)corner[corner.Count - 1]).SplineIds[0]))
-                        RestoreRoadStart(before);
-                    if (parallelsAcross == null || parallelsAcross.Count == 0)
+                    if (junctionBuilt)
                     {
-                        // The next part starts its parallel roads anew.
-                        parallelEnds.Clear();
-                        parallelSplineIds.Clear();
-                        if (roadPanel.ParallelLeft || roadPanel.ParallelRight)
-                            SetStatus((statusLabel?.text ?? string.Empty) + " " + Loc.T("roadbuild.no_parallel", ("reason", crossings.Count > 0 ? "corner" : "other")));
+                        if (parallelsAcross == null || parallelsAcross.Count == 0)
+                        {
+                            // The next part starts its parallel roads anew.
+                            parallelEnds.Clear();
+                            parallelSplineIds.Clear();
+                            if (roadPanel.ParallelLeft || roadPanel.ParallelRight)
+                                SetStatus((statusLabel?.text ?? string.Empty) + " " + Loc.T("roadbuild.no_parallel", ("reason", crossings.Count > 0 ? "corner" : "other")));
+                        }
+                        return;
                     }
-                    return;
+                    // Junction/transition creation failed and was rolled back: restore start state and fall back to placing the spline without junctions.
+                    junctionFallbackNote = statusLabel?.text;
+                    var savedControl = roadControl;
+                    RestoreRoadStart(before);
+                    roadControl = savedControl;
+                    plan = PlanRoad(point, out endJoin, out endPort, out end);
+                    if (plan.HasErrors)
+                    {
+                        SetStatusT("roadbuild.cannot", ("reason", plan.Issues.Find(issue => issue.Severity == OmsiRoadIssueSeverity.Error).Message));
+                        return;
+                    }
                 }
                 // Planned on the terrain as it is, before the road fits the terrain to itself.
                 var parallels = ParallelPlans(plan);
@@ -5406,15 +5433,18 @@ namespace OmsiMapEditor.UI
                 var warnings = plan.Issues.FindAll(issue => issue.Severity != OmsiRoadIssueSeverity.Note).Count;
                 var built = Loc.T("roadbuild.built", ("meters", plan.LengthMeters), ("count", change.SplineIds.Count), ("rounding", plan.StartTrimMeters > 0.0 ? "yes" : "no"),
                     ("radius", plan.CornerRadiusMeters), ("warnings", warnings), ("note", parallelNote));
+                var fallbackSuffix = !string.IsNullOrEmpty(junctionFallbackNote)
+                    ? " " + Loc.T("roadbuild.status.fallback_no_junction", ("reason", junctionFallbackNote))
+                    : string.Empty;
                 if (endJoin != null || endPort != null)
                 {
                     EndRoad();
-                    SetStatus(Loc.T("roadbuild.status.joined", ("built", built), ("target", endJoin != null ? Loc.T("splinevar.spline", ("id", endJoin.Spline.Id)) : DescribePort(endPort))));
+                    SetStatus(Loc.T("roadbuild.status.joined", ("built", built), ("target", endJoin != null ? Loc.T("splinevar.spline", ("id", endJoin.Spline.Id)) : DescribePort(endPort))) + fallbackSuffix);
                     return;
                 }
                 // The road continues from the end of its last spline.
                 ContinueRoadFrom(change);
-                SetStatus(Loc.T(roadStarted ? "splinevar.built.going" : "splinevar.built.done", ("built", built))) /* i18n:keys */;
+                SetStatus(Loc.T(roadStarted ? "splinevar.built.going" : "splinevar.built.done", ("built", built)) + fallbackSuffix) /* i18n:keys */;
             }
         }
 

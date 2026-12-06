@@ -207,6 +207,49 @@ namespace OmsiMapEditor.Tests
         }
 
         [Test]
+        public void CrossingsAndRoadAtSkipGradeSeparatedRoads()
+        {
+            var splinesFolder = Path.Combine(installation, "Splines");
+            Directory.CreateDirectory(splinesFolder);
+            File.WriteAllBytes(Path.Combine(splinesFolder, "road.sli"), Encoding.ASCII.GetBytes(
+                "[texture]\r\nasphalt.bmp\r\n\r\n" +
+                "[profile]\r\n0\r\n[profilepnt]\r\n-4\r\n0\r\n0\r\n1\r\n[profilepnt]\r\n4\r\n0\r\n1\r\n1\r\n\r\n" +
+                "[path]\r\n0\r\n2\r\n0\r\n3\r\n0\r\n"));
+
+            var tile = new OmsiTileSummary { X = 0, Y = 0, IsAvailable = true };
+            // Existing road running east-west at y = 150, height = 2 m.
+            tile.Splines.Add(new OmsiSplineRecord
+            {
+                AssetPath = @"Splines\road.sli", Id = 1, LocalX = 100, LocalY = 150, Height = 2.0, EndHeight = 2.0,
+                HeadingDegrees = 90.0, LengthMeters = 100.0
+            });
+            var summary = new OmsiMapSummary { TileSizeMeters = 300.0 };
+            summary.Tiles.Add(tile);
+            var profiles = new OmsiSplineProfileCatalog(installation);
+
+            // At-grade crossing (height 2 m): detected.
+            var levelPlan = OmsiRoadPlanner.Plan(new OmsiRoadRequest
+            {
+                StartX = 150, StartY = 100, StartHeight = 2.0, EndX = 150, EndY = 200, EndHeight = 2.0,
+                HeightMode = OmsiRoadHeightMode.Manual, MaximumPieceLength = 200
+            }, null);
+            var levelCrossings = OmsiRoadJunctions.Crossings(summary, profiles, levelPlan, 1.0, null);
+            Assert.AreEqual(1, levelCrossings.Count);
+            Assert.AreEqual(0.0, levelCrossings[0].HeightDifference, 1e-6);
+            Assert.IsNotNull(OmsiRoadJunctions.RoadAt(summary, profiles, 150, 150, 2.0));
+
+            // Bridge crossing 5 m above (height 7 m): skipped.
+            var bridgePlan = OmsiRoadPlanner.Plan(new OmsiRoadRequest
+            {
+                StartX = 150, StartY = 100, StartHeight = 7.0, EndX = 150, EndY = 200, EndHeight = 7.0,
+                HeightMode = OmsiRoadHeightMode.Manual, MaximumPieceLength = 200
+            }, null);
+            var bridgeCrossings = OmsiRoadJunctions.Crossings(summary, profiles, bridgePlan, 1.0, null);
+            Assert.AreEqual(0, bridgeCrossings.Count);
+            Assert.IsNull(OmsiRoadJunctions.RoadAt(summary, profiles, 150, 150, 7.0));
+        }
+
+        [Test]
         public void HelpersIsThreadSafeUnderConcurrentReads()
         {
             var catalog = new OmsiJunctionCatalog(installation);

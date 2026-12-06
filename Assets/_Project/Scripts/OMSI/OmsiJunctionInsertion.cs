@@ -417,6 +417,9 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>The planned road's heading at the crossing.</summary>
         public double HeadingDegrees { get; internal set; }
+
+        /// <summary>The planned road's height at the crossing less the existing road's height there, in metres.</summary>
+        public double HeightDifference { get; internal set; }
     }
 
     /// <summary>
@@ -426,6 +429,9 @@ namespace OmsiMapEditor.OMSI
     /// </summary>
     public static class OmsiRoadJunctions
     {
+        /// <summary>From this vertical separation on, two roads pass over or under each other and get no junction.</summary>
+        public const double NoJunctionHeightMeters = 3.0;
+
         /// <summary>
         /// True for a profile with a carriageway at least 3 m wide and a lane for vehicles; not for rails and tram tracks,
         /// also in a street, since a junction made here would have no rails.
@@ -439,8 +445,8 @@ namespace OmsiMapEditor.OMSI
             return sections.RoadTexture >= 0 && sections.RoadLeft + sections.RoadRight >= 3.0;
         }
 
-        /// <summary>The road whose carriageway lies under a world position, or null.</summary>
-        public static OmsiSplinePoint RoadAt(OmsiMapSummary summary, OmsiSplineProfileCatalog profiles, double x, double y)
+        /// <summary>The road whose carriageway lies under a world position (and within <see cref="NoJunctionHeightMeters"/> vertically when <paramref name="height"/> is given), or null.</summary>
+        public static OmsiSplinePoint RoadAt(OmsiMapSummary summary, OmsiSplineProfileCatalog profiles, double x, double y, double? height = null)
         {
             if (summary == null)
                 throw new ArgumentNullException(nameof(summary));
@@ -453,7 +459,11 @@ namespace OmsiMapEditor.OMSI
             if (!IsRoad(profile))
                 return null;
             var sections = OmsiProfileSections.Of(profile);
-            return point.Offset <= Math.Max(sections.RoadLeft, sections.RoadRight) ? point : null;
+            if (point.Offset > Math.Max(sections.RoadLeft, sections.RoadRight))
+                return null;
+            if (height.HasValue && Math.Abs(height.Value - point.Spline.HeightAt(point.Distance)) >= NoJunctionHeightMeters)
+                return null;
+            return point;
         }
 
         /// <summary>
@@ -491,9 +501,9 @@ namespace OmsiMapEditor.OMSI
                 for (var step = course.Count == 0 ? 0 : 1; step <= steps; step++)
                 {
                     var along = piece.LengthMeters * step / steps;
-                    piece.PointAt(along, out var x, out var y, out _);
+                    piece.PointAt(along, out var x, out var y, out var height);
                     var heading = piece.RadiusMeters == 0.0 ? piece.HeadingDegrees : piece.HeadingDegrees + along / piece.RadiusMeters * 180.0 / Math.PI;
-                    course.Add(new[] { x, y, travelled + along, heading });
+                    course.Add(new[] { x, y, travelled + along, heading, height });
                     minX = Math.Min(minX, x);
                     minY = Math.Min(minY, y);
                     maxX = Math.Max(maxX, x);
@@ -532,10 +542,15 @@ namespace OmsiMapEditor.OMSI
                             var at = a[2] + (b[2] - a[2]) * t;
                             if (at < skip || at > travelled - skip)
                                 continue;
+                            var existingDistance = along - spline.LengthMeters / steps * (1.0 - u);
+                            var planHeight = a[4] + (b[4] - a[4]) * t;
+                            var heightDifference = planHeight - spline.HeightAt(existingDistance);
+                            if (Math.Abs(heightDifference) >= NoJunctionHeightMeters)
+                                continue;
                             found.Add(new OmsiRoadCrossing
                             {
-                                Road = new OmsiSplinePoint { Tile = tile, Spline = spline, Distance = along - spline.LengthMeters / steps * (1.0 - u), Offset = 0.0 },
-                                Along = at, HeadingDegrees = a[3] + OmsiRoadPlanner.Normalize(b[3] - a[3]) * t
+                                Road = new OmsiSplinePoint { Tile = tile, Spline = spline, Distance = existingDistance, Offset = 0.0 },
+                                Along = at, HeadingDegrees = a[3] + OmsiRoadPlanner.Normalize(b[3] - a[3]) * t, HeightDifference = heightDifference
                             });
                         }
                         previous = current;

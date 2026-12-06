@@ -46,6 +46,7 @@
   "roadbuild.step.corner": "the road round the corner",
   "roadbuild.built": "Built {meters, number, 0.0} m of road in {count, plural, one {# spline} other {# splines}}{rounding, select, yes {, rounding the corner with a radius of {radius, number, 0.0} m} other {}}{warnings, plural, =0 {} one { with # warning} other { with # warnings}}{note}",
   "roadbuild.status.joined": "{built}, joined to {target}. Click to start the next road.",
+  "roadbuild.status.fallback_no_junction": "(Placed without a junction: {reason})",
   "roadbuild.cannot": "This road cannot be built: {reason}",
   "@roadbuild.cannot": "{reason} is a message from the system, in English",
   "roadbuild.status.nothing_built": "Nothing was built{before, plural, =0 {} one {, also not the # crossroads before it} other {, also not the # crossroads before it}}. At spline #{id}: {reason}",

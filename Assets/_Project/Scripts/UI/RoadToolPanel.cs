@@ -25,6 +25,7 @@ namespace OmsiMapEditor.UI
 
         private const string RecentKey = "Mapforge.RecentSplines";
         private const string FavoritesKey = "Mapforge.RoadFavorites";
+        private const string MakeJunctionsKey = "Mapforge.RoadMakeJunctions";
         private const string RootFolder = "Splines";
         private const int PreviewWidth = 96;
         private const int PreviewHeight = 64;
@@ -153,8 +154,13 @@ namespace OmsiMapEditor.UI
             buildRow = OptionControls.Row(options, "roadtool.build");
             fitTerrainToggle = OptionControls.Switch(buildRow, "shovel", "roadtool.fit", "roadtool.fit.tooltip", true);
             BaseMapOnly(fitTerrainToggle, "roadtool.fit", "roadtool.fit.tooltip");
-            junctionsToggle = OptionControls.Switch(buildRow, "cross", "roadtool.junctions", "roadtool.junctions.tooltip", true);
-            junctionsToggle.RegisterValueChangedCallback(_ => SettingsChanged?.Invoke());
+            junctionsToggle = OptionControls.Switch(buildRow, "cross", "roadtool.junctions", "roadtool.junctions.tooltip", PlayerPrefs.GetInt(MakeJunctionsKey, 0) != 0);
+            junctionsToggle.RegisterValueChangedCallback(change =>
+            {
+                PlayerPrefs.SetInt(MakeJunctionsKey, change.newValue ? 1 : 0);
+                PlayerPrefs.Save();
+                SettingsChanged?.Invoke();
+            });
             BaseMapOnly(junctionsToggle, "roadtool.junctions", "roadtool.junctions.tooltip");
             crossingToggle = OptionControls.Switch(buildRow, "footprints", "roadtool.crossing", "roadtool.crossing.tooltip", false);
             crossingToggle.RegisterValueChangedCallback(change =>
