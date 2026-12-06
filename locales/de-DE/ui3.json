@@ -61,5 +61,8 @@
   "inspector.terrain_to_spline": "Gelände an Spline anpassen",
   "inspector.terrain_to_spline.tooltip": "Formt das Gelände direkt an diesen Spline an und überschreibt bestehendes Gelände benachbarter Splines.",
   "inspector.unhook_terrain": "Vom Gelände lösen",
-  "inspector.unhook_terrain.tooltip": "Löst diese Spline von der Geländeanpassung und behält das Gelände auf seiner aktuellen Höhe."
+  "inspector.unhook_terrain.tooltip": "Löst diese Spline von der Geländeanpassung und behält das Gelände auf seiner aktuellen Höhe.",
+  "inspector.apply_heights_many": "Höhen anwenden ({count})",
+  "inspector.terrain_to_spline_many": "Gelände an Splines ({count})",
+  "inspector.unhook_terrain_many": "Vom Gelände lösen ({count})"
 }

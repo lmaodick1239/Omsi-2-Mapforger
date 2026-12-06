@@ -64,5 +64,8 @@
   "inspector.terrain_to_spline": "Dopasuj teren do splajnu",
   "inspector.terrain_to_spline.tooltip": "Kształtuje teren bezpośrednio do tego splajnu, nadpisując wcześniejszy teren pobliskich splajnów.",
   "inspector.unhook_terrain": "Odłącz od terenu",
-  "inspector.unhook_terrain.tooltip": "Odłącza ten splajn od dopasowania terenu, zachowując teren na bieżącej wysokości."
+  "inspector.unhook_terrain.tooltip": "Odłącza ten splajn od dopasowania terenu, zachowując teren na bieżącej wysokości.",
+  "inspector.apply_heights_many": "Zastosuj wysokości ({count})",
+  "inspector.terrain_to_spline_many": "Teren do splajnów ({count})",
+  "inspector.unhook_terrain_many": "Odłącz od terenu ({count})"
 }

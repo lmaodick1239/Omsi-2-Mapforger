@@ -252,6 +252,7 @@ namespace OmsiMapEditor.UI
                         SelectObject(selectedTile, capturedItem, true);
                 });
             }
+            var visibleSplines = new List<OmsiSplineRecord>();
             foreach (var spline in tile.Splines)
             {
                 if (!MatchesFilter(tileFilter, spline.Id, spline.AssetPath))
@@ -260,14 +261,36 @@ namespace OmsiMapEditor.UI
                 if (shown >= TileListLimit)
                     continue;
                 shown++;
+                visibleSplines.Add(spline);
                 var details = "#" + spline.Id + "  " + spline.AssetPath + "\n" +
                               "X " + spline.LocalX.ToString("F1") + "  Y " + spline.LocalY.ToString("F1") +
                               "  " + spline.LengthMeters.ToString("F1") + " m  •  R " + spline.RadiusMeters.ToString("F1") + " m";
                 var record = AddInspectorRecord(host, details, "inspector-record");
                 record.AddToClassList("inspector-record-clickable");
-                record.EnableInClassList("inspector-record-selected", ReferenceEquals(spline, selectedSpline));
+                record.EnableInClassList("inspector-record-selected", IsSplineSelected(spline));
                 var capturedSpline = spline;
-                record.RegisterCallback<ClickEvent>(_ => SelectSpline(selectedTile, capturedSpline));
+                var capturedIndex = visibleSplines.Count - 1;
+                record.RegisterCallback<ClickEvent>(evt =>
+                {
+                    if (evt.shiftKey && selectedSpline != null)
+                    {
+                        var anchorIndex = visibleSplines.FindIndex(item => ReferenceEquals(item, selectedSpline));
+                        if (anchorIndex >= 0)
+                        {
+                            var from = Math.Min(anchorIndex, capturedIndex);
+                            var to = Math.Max(anchorIndex, capturedIndex);
+                            var range = new List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord>>(to - from + 1);
+                            for (var i = from; i <= to; i++)
+                                range.Add(new KeyValuePair<OmsiTileSummary, OmsiSplineRecord>(selectedTile, visibleSplines[i]));
+                            AddSplinesToSelection(range);
+                            return;
+                        }
+                    }
+                    if (evt.ctrlKey || evt.commandKey)
+                        ToggleSpline(selectedTile, capturedSpline);
+                    else
+                        SelectSpline(selectedTile, capturedSpline);
+                });
             }
             if (matching == 0)
                 AddInspectorRecord(host, Loc.T("inspector.no_match"), "inspector-record-empty");

@@ -64,5 +64,8 @@
   "inspector.terrain_to_spline": "Přizpůsobit terén splinu",
   "inspector.terrain_to_spline.tooltip": "Vytvaruje terén přímo podle tohoto splinu a přepíše dřívější terén okolních splinů.",
   "inspector.unhook_terrain": "Odpojit od terénu",
-  "inspector.unhook_terrain.tooltip": "Odpojí tuto splinu od zarovnání terénu a zachová terén v jeho aktuální výšce."
+  "inspector.unhook_terrain.tooltip": "Odpojí tuto splinu od zarovnání terénu a zachová terén v jeho aktuální výšce.",
+  "inspector.apply_heights_many": "Použít výšky ({count})",
+  "inspector.terrain_to_spline_many": "Terén podle splin ({count})",
+  "inspector.unhook_terrain_many": "Odpojit od terénu ({count})"
 }

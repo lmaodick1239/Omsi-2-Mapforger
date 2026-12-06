@@ -64,5 +64,8 @@
   "inspector.terrain_to_spline": "Adatta terreno allo spline",
   "inspector.terrain_to_spline.tooltip": "Modella il terreno direttamente su questo spline, sovrascrivendo il terreno preesistente degli spline vicini.",
   "inspector.unhook_terrain": "Scollega dal terreno",
-  "inspector.unhook_terrain.tooltip": "Scollega questa spline dall'allineamento del terreno mantenendo il terreno alla sua altezza attuale."
+  "inspector.unhook_terrain.tooltip": "Scollega questa spline dall'allineamento del terreno mantenendo il terreno alla sua altezza attuale.",
+  "inspector.apply_heights_many": "Applica altezze ({count})",
+  "inspector.terrain_to_spline_many": "Terreno su spline ({count})",
+  "inspector.unhook_terrain_many": "Scollega dal terreno ({count})"
 }

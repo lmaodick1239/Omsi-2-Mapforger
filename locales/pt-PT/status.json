@@ -94,5 +94,8 @@
   "terrain.spline.done": "Terreno ajustado ao spline #{id} ({tiles, plural, one {# mosaico} other {# mosaicos}}). Ctrl+Z desfaz.",
   "terrain.spline.unhooked": "Spline #{id} desvinculada do terreno (altura atual mantida).",
   "terrain.spline.not_hooked": "A spline #{id} não está vinculada ao terreno.",
-  "terrain.spline.unhook_failed": "Não foi possível desvincular a spline #{id} do terreno: {reason}"
+  "terrain.spline.unhook_failed": "Não foi possível desvincular a spline #{id} do terreno: {reason}",
+  "spline.heights.changed_many": "Alturas atualizadas para {count} splines.",
+  "terrain.spline.done_many": "Terreno ajustado a {count} splines ({tiles} quadrícula(s)).",
+  "terrain.spline.unhooked_many": "{count} splines desvinculadas do terreno (altura atual mantida)."
 }

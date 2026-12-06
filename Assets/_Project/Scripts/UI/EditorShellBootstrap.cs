@@ -3215,6 +3215,36 @@ namespace OmsiMapEditor.UI
         // Splines chosen with Ctrl+click besides the selected one, such as the other pieces of a road whose traffic rules are set.
         private readonly List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord>> moreSplines = new List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord>>();
 
+        private bool IsSplineSelected(OmsiSplineRecord spline)
+        {
+            if (spline == null)
+                return false;
+            return ReferenceEquals(spline, selectedSpline) || moreSplines.Exists(pair => ReferenceEquals(pair.Value, spline));
+        }
+
+        private List<int> AllSelectedSplineIds()
+        {
+            var ids = new List<int>(1 + moreSplines.Count);
+            if (selectedSpline != null)
+                ids.Add(selectedSpline.Id);
+            foreach (var pair in moreSplines)
+                if (pair.Value != null && !ids.Contains(pair.Value.Id))
+                    ids.Add(pair.Value.Id);
+            return ids;
+        }
+
+        private bool AnySelectedSplineTerrainHooked(OmsiSplineRecord fallback = null)
+        {
+            if (session == null)
+                return false;
+            if (selectedSpline != null && session.IsTerrainHooked(selectedSpline))
+                return true;
+            foreach (var pair in moreSplines)
+                if (pair.Value != null && session.IsTerrainHooked(pair.Value))
+                    return true;
+            return fallback != null && session.IsTerrainHooked(fallback);
+        }
+
         /// <summary>A spline clicked with Ctrl joins the selected splines, or leaves them; without a selected spline it is selected.</summary>
         private void ToggleSpline(OmsiTileSummary tile, OmsiSplineRecord spline)
         {
@@ -3226,7 +3256,19 @@ namespace OmsiMapEditor.UI
                 return;
             }
             if (ReferenceEquals(spline, selectedSpline))
+            {
+                if (moreSplines.Count == 0)
+                    return;
+                var promoted = moreSplines[0];
+                moreSplines.RemoveAt(0);
+                selectedSplineTile = promoted.Key;
+                selectedSpline = promoted.Value;
+                mapCanvas?.SetSelectedSpline(selectedSpline);
+                mapCanvas?.SetMoreSelectedSplines(moreSplines.ConvertAll(pair => pair.Value));
+                RenderInspector();
+                SetStatusT("spline.status.many", ("count", moreSplines.Count + 1));
                 return;
+            }
             var index = moreSplines.FindIndex(pair => ReferenceEquals(pair.Value, spline));
             if (index >= 0)
                 moreSplines.RemoveAt(index);
@@ -3672,81 +3714,97 @@ namespace OmsiMapEditor.UI
                 SetStatus(ReadOnlyMessage("readonly.action.spline_heights"));
                 return;
             }
-            var id = selectedSpline.Id;
+            var ids = AllSelectedSplineIds();
+            if (ids.Count == 0)
+                return;
+            var primaryId = ids[0];
             var steps = new List<ObjectEditStep>();
             var warnings = new List<string>();
             var batch = new SplineBatchRefresh();
             List<OmsiJunctionPort> cachedPorts = null;
             OmsiTileSummary cachedPortsTile = null;
             string failure = null;
-            foreach (var atEnd in new[] { false, true })
+            var failedId = primaryId;
+            foreach (var id in ids)
             {
-                // A change reads the tiles again, so the spline is looked up anew for its second end.
-                var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
-                var spline = tile?.Splines.Find(candidate => candidate.Id == id);
-                if (spline == null)
-                    break;
-                var target = atEnd ? endHeight : startHeight;
-                if (Math.Abs(target - (atEnd ? spline.EndHeight : spline.Height)) < 0.0005)
-                    continue;
-                if (cachedPorts == null || !ReferenceEquals(cachedPortsTile, tile))
+                foreach (var atEnd in new[] { false, true })
                 {
-                    cachedPortsTile = tile;
-                    if (roadPorts != null && !roadPortsStale)
+                    // A change reads the tiles again, so the spline is looked up anew for its second end.
+                    var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
+                    var spline = tile?.Splines.Find(candidate => candidate.Id == id);
+                    if (spline == null)
+                        break;
+                    var target = atEnd ? endHeight : startHeight;
+                    if (Math.Abs(target - (atEnd ? spline.EndHeight : spline.Height)) < 0.0005)
+                        continue;
+                    if (cachedPorts == null || !ReferenceEquals(cachedPortsTile, tile))
                     {
-                        cachedPorts = new List<OmsiJunctionPort>();
-                        foreach (var port in roadPorts)
-                            if (Math.Abs(port.Tile.X - tile.X) <= 1 && Math.Abs(port.Tile.Y - tile.Y) <= 1)
-                                cachedPorts.Add(port);
+                        cachedPortsTile = tile;
+                        if (roadPorts != null && !roadPortsStale)
+                        {
+                            cachedPorts = new List<OmsiJunctionPort>();
+                            foreach (var port in roadPorts)
+                                if (Math.Abs(port.Tile.X - tile.X) <= 1 && Math.Abs(port.Tile.Y - tile.Y) <= 1)
+                                    cachedPorts.Add(port);
+                        }
+                        else
+                            cachedPorts = Junctions()?.PortsAround(currentSummary, tile);
                     }
-                    else
-                        cachedPorts = Junctions()?.PortsAround(currentSummary, tile);
+                    var plan = OmsiSplineEditing.PlanJointHeight(currentSummary, new OmsiSplineEnd(tile, spline, atEnd), target, cachedPorts);
+                    if (plan.HasErrors)
+                    {
+                        failure = plan.Issues.Find(issue => issue.Severity == OmsiRoadIssueSeverity.Error).Message;
+                        failedId = id;
+                        break;
+                    }
+                    OmsiSplineChange change;
+                    try
+                    {
+                        change = session.UpdateSplines(currentSummary, plan.Splines);
+                    }
+                    catch (Exception exception) when (exception is InvalidOperationException || exception is ArgumentException || exception is IOException)
+                    {
+                        Debug.LogException(exception);
+                        failure = exception.Message;
+                        failedId = id;
+                        break;
+                    }
+                    if (change == null)
+                        continue;
+                    steps.Add(new ObjectEditStep { SplineChange = change });
+                    batch.Add(change);
+                    foreach (var issue in plan.Issues)
+                        warnings.Add(issue.Message);
                 }
-                var plan = OmsiSplineEditing.PlanJointHeight(currentSummary, new OmsiSplineEnd(tile, spline, atEnd), target, cachedPorts);
-                if (plan.HasErrors)
-                {
-                    failure = plan.Issues.Find(issue => issue.Severity == OmsiRoadIssueSeverity.Error).Message;
+                if (failure != null)
                     break;
-                }
-                OmsiSplineChange change;
-                try
-                {
-                    change = session.UpdateSplines(currentSummary, plan.Splines);
-                }
-                catch (Exception exception) when (exception is InvalidOperationException || exception is ArgumentException || exception is IOException)
-                {
-                    Debug.LogException(exception);
-                    failure = exception.Message;
-                    break;
-                }
-                if (change == null)
-                    continue;
-                steps.Add(new ObjectEditStep { SplineChange = change });
-                batch.Add(change);
-                foreach (var issue in plan.Issues)
-                    warnings.Add(issue.Message);
             }
             if (batch.HasChanges)
                 RefreshSplineViews(batch.Tiles, batch.TerrainTiles);
 
             if (steps.Count > 0)
-                PushHistory(steps.Count == 1 ? steps[0] : new ObjectEditStep { Group = steps, Description = Loc.T("spline.step.heights", ("id", id)) });
+                PushHistory(steps.Count == 1 ? steps[0] : new ObjectEditStep { Group = steps, Description = Loc.T("spline.step.heights", ("id", primaryId)) });
             if (failure != null)
             {
-                SetStatusT("spline.heights.failed", ("id", id), ("failure", failure), ("saved", steps.Count > 0 ? "yes" : "no"));
+                SetStatusT("spline.heights.failed", ("id", failedId), ("failure", failure), ("saved", steps.Count > 0 ? "yes" : "no"));
                 return;
             }
             if (steps.Count == 0)
             {
-                SetStatusT("spline.heights.unchanged", ("id", id));
+                SetStatusT("spline.heights.unchanged", ("id", primaryId));
+                return;
+            }
+            if (ids.Count > 1)
+            {
+                SetStatusT("spline.heights.changed_many", ("count", ids.Count));
                 return;
             }
             var joined = new List<string>();
             foreach (var step in steps)
                 foreach (var changedId in step.SplineChange.SplineIds)
-                    if (changedId != id && !joined.Contains("#" + changedId))
+                    if (changedId != primaryId && !joined.Contains("#" + changedId))
                         joined.Add("#" + changedId);
-            SetStatusT("spline.heights.changed", ("id", id), ("hasJoined", joined.Count > 0 ? "yes" : "no"), ("joined", string.Join(", ", joined)),
+            SetStatusT("spline.heights.changed", ("id", primaryId), ("hasJoined", joined.Count > 0 ? "yes" : "no"), ("joined", string.Join(", ", joined)),
                           ("hasWarnings", warnings.Count > 0 ? "yes" : "no"), ("warnings", string.Join("; ", warnings)));
         }
 
@@ -3776,73 +3834,118 @@ namespace OmsiMapEditor.UI
             SetStatusT("terrain.road.changed", ("align", align ? "yes" : "no"), ("count", change.SplineIds.Count));
         }
 
-        /// <summary>Shapes the terrain directly to the selected spline (overriding preexisting terrain of nearby splines), as one undo step.</summary>
+        /// <summary>Shapes the terrain directly to all selected splines (overriding preexisting terrain of nearby splines), as one undo step.</summary>
         private void FitTerrainToSelectedSpline()
         {
             if (selectedSpline == null || currentSummary == null || !CanEdit)
                 return;
-            var id = selectedSpline.Id;
-            var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
-            var record = tile?.Splines.Find(candidate => candidate.Id == id);
-            if (record == null)
+            var ids = AllSelectedSplineIds();
+            if (ids.Count == 0)
                 return;
-            OmsiTerrainChange change;
-            try
+            var steps = new List<ObjectEditStep>();
+            var changedTiles = new List<OmsiTileSummary>();
+            var changedSet = new HashSet<OmsiTileSummary>();
+            foreach (var id in ids)
             {
-                change = session.FitTerrainToSpline(currentSummary, tile, record);
+                var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
+                var record = tile?.Splines.Find(candidate => candidate.Id == id);
+                if (record == null)
+                    continue;
+                OmsiTerrainChange change;
+                try
+                {
+                    change = session.FitTerrainToSpline(currentSummary, tile, record);
+                }
+                catch (Exception exception) when (exception is InvalidOperationException || exception is IOException || exception is InvalidDataException)
+                {
+                    Debug.LogException(exception);
+                    if (steps.Count > 0)
+                    {
+                        PushHistory(steps.Count == 1 ? steps[0] : new ObjectEditStep { Group = steps, Description = Loc.T("terrain.spline.step", ("id", ids[0])) });
+                        RefreshGround(changedTiles);
+                        RenderInspector();
+                    }
+                    SetStatusT("terrain.spline.failed", ("id", id), ("reason", exception.Message));
+                    return;
+                }
+                if (change == null)
+                    continue;
+                steps.Add(new ObjectEditStep { TerrainChange = change, Description = Loc.T("terrain.spline.step", ("id", id)) });
+                foreach (var changedTile in change.Tiles)
+                    if (changedSet.Add(changedTile))
+                        changedTiles.Add(changedTile);
             }
-            catch (Exception exception) when (exception is InvalidOperationException || exception is IOException || exception is InvalidDataException)
+            if (steps.Count == 0)
             {
-                Debug.LogException(exception);
-                SetStatusT("terrain.spline.failed", ("id", id), ("reason", exception.Message));
+                SetStatusT("terrain.spline.unchanged", ("id", ids[0]));
                 return;
             }
-            if (change == null)
-            {
-                SetStatusT("terrain.spline.unchanged", ("id", id));
-                return;
-            }
-            PushHistory(new ObjectEditStep { TerrainChange = change, Description = Loc.T("terrain.spline.step", ("id", id)) });
-            RefreshGround(change.Tiles);
+            PushHistory(steps.Count == 1 ? steps[0] : new ObjectEditStep { Group = steps, Description = Loc.T("terrain.spline.step", ("id", ids[0])) });
+            RefreshGround(changedTiles);
             RenderInspector();
-            SetStatusT("terrain.spline.done", ("id", id), ("tiles", change.Tiles.Count));
+            if (ids.Count > 1)
+                SetStatusT("terrain.spline.done_many", ("count", steps.Count), ("tiles", changedTiles.Count));
+            else
+                SetStatusT("terrain.spline.done", ("id", ids[0]), ("tiles", changedTiles.Count));
         }
 
-        /// <summary>Unhooks the selected spline from terrain alignment while keeping the terrain at its current height.</summary>
+        /// <summary>Unhooks all selected splines from terrain alignment while keeping the terrain at its current height.</summary>
         private void UnhookSelectedSplineTerrain()
         {
             if (selectedSpline == null || currentSummary == null || !CanEdit)
                 return;
-            var id = selectedSpline.Id;
-            var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
-            var record = tile?.Splines.Find(candidate => candidate.Id == id);
-            if (record == null)
+            var ids = AllSelectedSplineIds();
+            if (ids.Count == 0)
                 return;
-            OmsiSplineChange change;
-            bool unhooked;
-            try
+            var steps = new List<ObjectEditStep>();
+            var batch = new SplineBatchRefresh();
+            var unhookedCount = 0;
+            foreach (var id in ids)
             {
-                change = session.UnhookSplineTerrain(currentSummary, tile, record, out unhooked);
+                var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
+                var record = tile?.Splines.Find(candidate => candidate.Id == id);
+                if (record == null)
+                    continue;
+                OmsiSplineChange change;
+                bool unhooked;
+                try
+                {
+                    change = session.UnhookSplineTerrain(currentSummary, tile, record, out unhooked);
+                }
+                catch (Exception exception) when (exception is InvalidOperationException || exception is IOException || exception is InvalidDataException)
+                {
+                    Debug.LogException(exception);
+                    if (batch.HasChanges)
+                        RefreshSplineViews(batch.Tiles, batch.TerrainTiles);
+                    if (steps.Count > 0)
+                        PushHistory(steps.Count == 1 ? steps[0] : new ObjectEditStep { Group = steps, Description = Loc.T("terrain.spline.unhooked", ("id", ids[0])) });
+                    SetStatusT("terrain.spline.unhook_failed", ("id", id), ("reason", exception.Message));
+                    return;
+                }
+                if (!unhooked)
+                    continue;
+                unhookedCount++;
+                if (change != null)
+                {
+                    steps.Add(new ObjectEditStep { SplineChange = change });
+                    batch.Add(change);
+                }
             }
-            catch (Exception exception) when (exception is InvalidOperationException || exception is IOException || exception is InvalidDataException)
+            if (unhookedCount == 0)
             {
-                Debug.LogException(exception);
-                SetStatusT("terrain.spline.unhook_failed", ("id", id), ("reason", exception.Message));
+                SetStatusT("terrain.spline.not_hooked", ("id", ids[0]));
                 return;
             }
-            if (!unhooked)
-            {
-                SetStatusT("terrain.spline.not_hooked", ("id", id));
-                return;
-            }
-            if (change != null)
-            {
-                PushHistory(new ObjectEditStep { SplineChange = change });
-                RefreshSplineViews(change);
-            }
+            if (steps.Count > 0)
+                PushHistory(steps.Count == 1 ? steps[0] : new ObjectEditStep { Group = steps, Description = Loc.T("terrain.spline.unhooked", ("id", ids[0])) });
+            if (batch.HasChanges)
+                RefreshSplineViews(batch.Tiles, batch.TerrainTiles);
             else
                 RenderInspector();
-            SetStatusT("terrain.spline.unhooked", ("id", id));
+            if (ids.Count > 1)
+                SetStatusT("terrain.spline.unhooked_many", ("count", unhookedCount));
+            else
+                SetStatusT("terrain.spline.unhooked", ("id", ids[0]));
         }
 
         /// <summary>
@@ -10955,7 +11058,7 @@ namespace OmsiMapEditor.UI
             container.Add(editor);
         }
 
-        /// <summary>Several splines selected, in the compact window: their number and the way to delete them all (the full view shows the first one's details).</summary>
+        /// <summary>Several splines selected, in the compact window: their number, shared height/terrain actions, and delete.</summary>
         private void AddSplineSummary(VisualElement container)
         {
             var editor = new VisualElement();
@@ -10969,6 +11072,8 @@ namespace OmsiMapEditor.UI
             editor.Add(names);
             if (CanEdit)
             {
+                if (selectedSpline != null)
+                    AddSplineHeightsGroup(editor, selectedSpline, count);
                 var delete = new Button(DeleteSelectedSpline) { text = Loc.T("inspector.delete_splines", ("count", count)) };
                 delete.AddToClassList("map-control-button");
                 delete.AddToClassList("inspector-edit-delete");
@@ -10982,6 +11087,56 @@ namespace OmsiMapEditor.UI
                 editor.Add(hint);
             }
             container.Add(editor);
+        }
+
+        private void AddSplineHeightsGroup(VisualElement editor, OmsiSplineRecord spline, int selectedCount)
+        {
+            AddInspectorGroup(editor, "spline-heights", Loc.T("inspector.group.heights"), true, body =>
+            {
+                var heights = AddEditRow(body, ("inspector.field.start_height", spline.Height), ("inspector.field.end_height", spline.EndHeight));
+                var startField = heights[0];
+                var endField = heights[1];
+                var apply = new Button(() =>
+                {
+                    if (TryParseField(startField, Loc.T("inspector.name.start_height"), out var start) && TryParseField(endField, Loc.T("inspector.name.end_height"), out var end))
+                        SetSplineHeights(start, end);
+                })
+                {
+                    text = selectedCount > 1 ? Loc.T("inspector.apply_heights_many", ("count", selectedCount)) : Loc.T("inspector.apply_heights"),
+                    tooltip = Loc.T("inspector.apply_heights.tooltip")
+                };
+                apply.AddToClassList("map-control-button");
+                apply.AddToClassList("inspector-edit-apply");
+                body.Add(apply);
+                var terrainToSpline = new Button(FitTerrainToSelectedSpline)
+                {
+                    text = selectedCount > 1 ? Loc.T("inspector.terrain_to_spline_many", ("count", selectedCount)) : Loc.T("inspector.terrain_to_spline"),
+                    tooltip = Loc.T("inspector.terrain_to_spline.tooltip")
+                };
+                terrainToSpline.AddToClassList("map-control-button");
+                body.Add(terrainToSpline);
+                if (AnySelectedSplineTerrainHooked(spline))
+                {
+                    var unhook = new Button(UnhookSelectedSplineTerrain)
+                    {
+                        text = selectedCount > 1 ? Loc.T("inspector.unhook_terrain_many", ("count", selectedCount)) : Loc.T("inspector.unhook_terrain"),
+                        tooltip = Loc.T("inspector.unhook_terrain.tooltip")
+                    };
+                    unhook.AddToClassList("map-control-button");
+                    body.Add(unhook);
+                }
+                if (selectedCount == 1 && session.IsBuiltHere(spline))
+                {
+                    var aligned = spline.AlignsTerrain;
+                    var fit = new Button(() => SetRoadTerrainFit(!aligned))
+                    {
+                        text = Loc.T(aligned ? "inspector.fit_stop" : "inspector.fit_start") /* i18n:keys */,
+                        tooltip = Loc.T(aligned ? "inspector.fit_stop.tooltip" : "inspector.fit_start.tooltip") /* i18n:keys */
+                    };
+                    fit.AddToClassList("map-control-button");
+                    body.Add(fit);
+                }
+            });
         }
 
         /// <summary>
@@ -11278,50 +11433,7 @@ namespace OmsiMapEditor.UI
             editor.Add(details);
             if (CanEdit)
             {
-                AddInspectorGroup(editor, "spline-heights", Loc.T("inspector.group.heights"), true, body =>
-                {
-                    var heights = AddEditRow(body, ("inspector.field.start_height", spline.Height), ("inspector.field.end_height", spline.EndHeight));
-                    var startField = heights[0];
-                    var endField = heights[1];
-                    var apply = new Button(() =>
-                    {
-                        if (TryParseField(startField, Loc.T("inspector.name.start_height"), out var start) && TryParseField(endField, Loc.T("inspector.name.end_height"), out var end))
-                            SetSplineHeights(start, end);
-                    })
-                    {
-                        text = Loc.T("inspector.apply_heights"),
-                        tooltip = Loc.T("inspector.apply_heights.tooltip")};
-                    apply.AddToClassList("map-control-button");
-                    apply.AddToClassList("inspector-edit-apply");
-                    body.Add(apply);
-                    var terrainToSpline = new Button(FitTerrainToSelectedSpline)
-                    {
-                        text = Loc.T("inspector.terrain_to_spline"),
-                        tooltip = Loc.T("inspector.terrain_to_spline.tooltip")
-                    };
-                    terrainToSpline.AddToClassList("map-control-button");
-                    body.Add(terrainToSpline);
-                    if (session != null && session.IsTerrainHooked(spline))
-                    {
-                        var unhook = new Button(UnhookSelectedSplineTerrain)
-                        {
-                            text = Loc.T("inspector.unhook_terrain"),
-                            tooltip = Loc.T("inspector.unhook_terrain.tooltip")
-                        };
-                        unhook.AddToClassList("map-control-button");
-                        body.Add(unhook);
-                    }
-                    if (session.IsBuiltHere(spline))
-                    {
-                        var aligned = spline.AlignsTerrain;
-                        var fit = new Button(() => SetRoadTerrainFit(!aligned))
-                        {
-                            text = Loc.T(aligned ? "inspector.fit_stop" : "inspector.fit_start") /* i18n:keys */,
-                            tooltip = Loc.T(aligned ? "inspector.fit_stop.tooltip" : "inspector.fit_start.tooltip") /* i18n:keys */};
-                        fit.AddToClassList("map-control-button");
-                        body.Add(fit);
-                    }
-                });
+                AddSplineHeightsGroup(editor, spline, moreSplines.Count + 1);
                 AddInspectorGroup(editor, "spline-cross", Loc.T("inspector.group.cross"), false, body => AddSplineCrossFields(body, spline));
                 AddInspectorGroup(editor, "spline-look", Loc.T("inspector.group.look"), false, body => AddSplineLookFields(body, spline));
             }

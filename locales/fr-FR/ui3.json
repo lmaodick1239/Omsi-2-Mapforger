@@ -64,5 +64,8 @@
   "inspector.terrain_to_spline": "Adapter le terrain au spline",
   "inspector.terrain_to_spline.tooltip": "Sculpte le terrain directement sur ce spline, en remplaçant le terrain existant des splines voisins.",
   "inspector.unhook_terrain": "Détacher du terrain",
-  "inspector.unhook_terrain.tooltip": "Détache cette spline de l'alignement du terrain tout en conservant le terrain à sa hauteur actuelle."
+  "inspector.unhook_terrain.tooltip": "Détache cette spline de l'alignement du terrain tout en conservant le terrain à sa hauteur actuelle.",
+  "inspector.apply_heights_many": "Appliquer les hauteurs ({count})",
+  "inspector.terrain_to_spline_many": "Terrain sur splines ({count})",
+  "inspector.unhook_terrain_many": "Détacher du terrain ({count})"
 }

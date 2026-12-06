@@ -502,7 +502,7 @@ namespace OmsiMapEditor.UI
                 CanEdit = CanEdit,
                 CanEditSplinesInVariant = CanEditSplinesInVariant,
                 PathsGroupShown = PathsGroupShown,
-                SplineTerrainHooked = session != null && session.IsTerrainHooked(spline),
+                SplineTerrainHooked = AnySelectedSplineTerrainHooked(spline),
             };
             AddContextEntries(menu, ContextMenuEntries.For(ContextMenuKind.Spline, state), action =>
             {

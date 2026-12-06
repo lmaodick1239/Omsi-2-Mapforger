@@ -97,5 +97,11 @@
   "terrain.spline.not_hooked": "Spline #{id} is not hooked to terrain.",
   "@terrain.spline.not_hooked": "Status message when unhooking a spline that is not hooked to terrain",
   "terrain.spline.unhook_failed": "Could not unhook spline #{id} from terrain: {reason}",
-  "@terrain.spline.unhook_failed": "Status message when unhooking a spline from terrain fails"
+  "@terrain.spline.unhook_failed": "Status message when unhooking a spline from terrain fails",
+  "spline.heights.changed_many": "Updated heights for {count} splines.",
+  "@spline.heights.changed_many": "Status message after applying heights to multiple selected splines",
+  "terrain.spline.done_many": "Terrain shaped to {count} splines ({tiles} tile(s)).",
+  "@terrain.spline.done_many": "Status message after fitting terrain to multiple selected splines",
+  "terrain.spline.unhooked_many": "Unhooked {count} splines from terrain (current terrain height kept).",
+  "@terrain.spline.unhooked_many": "Status message after unhooking multiple selected splines from terrain alignment"
 }

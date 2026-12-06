@@ -66,5 +66,11 @@
   "inspector.unhook_terrain": "Unhook from terrain",
   "@inspector.unhook_terrain": "Button in the spline inspector to unhook the spline from terrain alignment while keeping the terrain at its current height",
   "inspector.unhook_terrain.tooltip": "Detach this spline from terrain alignment while keeping the terrain baked at its current height.",
-  "@inspector.unhook_terrain.tooltip": "Tooltip for the Unhook from terrain button in the spline inspector"
+  "@inspector.unhook_terrain.tooltip": "Tooltip for the Unhook from terrain button in the spline inspector",
+  "inspector.apply_heights_many": "Apply heights ({count})",
+  "@inspector.apply_heights_many": "Button in the spline inspector to apply start and end heights to multiple selected splines",
+  "inspector.terrain_to_spline_many": "Terrain to splines ({count})",
+  "@inspector.terrain_to_spline_many": "Button in the spline inspector to shape terrain to all selected splines",
+  "inspector.unhook_terrain_many": "Unhook from terrain ({count})",
+  "@inspector.unhook_terrain_many": "Button in the spline inspector to unhook all selected splines from terrain alignment"
 }
