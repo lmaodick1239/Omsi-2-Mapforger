@@ -99,5 +99,7 @@
   "roadbuild.parking.done_list": "Przy drodze postawiono {n} miejsc; auta mogą parkować w {in} z nich (reszta leży zbyt blisko końca kawałka drogi). Mapa nie miała listy zaparkowanych aut, więc ją zapisano.",
   "roadbuild.path_type.chosen": "Wybrano typ ścieżki {name}, szeroki na {width, number, 0.##} m.",
   "roadbuild.path_type.failed": "Nie udało się utworzyć typu ścieżki: {reason}",
-  "roadbuild.status.fallback_no_junction": "(Umieszczono bez skrzyżowania: {reason})"
+  "roadbuild.status.fallback_no_junction": "(Umieszczono bez skrzyżowania: {reason})",
+  "roadbuild.height.nudged": "Wysokość końcowa drogi ustawiona na {height, number, 0.00} m ({delta, number, +0.00;-0.00} m). Naciśnij /, aby wrócić do dopasowania do terenu.",
+  "roadbuild.height.follow": "Tryb wysokości przywrócony do Dopasuj do terenu."
 }

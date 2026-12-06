@@ -99,5 +99,7 @@
   "roadbuild.parking.done_list": "{n} lugares postos ao longo da estrada; os carros podem estacionar em {in} (os outros ficam demasiado perto do fim de um troço). O mapa não tinha lista de carros estacionados, por isso foi escrita uma.",
   "roadbuild.path_type.chosen": "Tipo de caminho {name} escolhido, com {width, number, 0.##} m de largura.",
   "roadbuild.path_type.failed": "Não foi possível criar o tipo de caminho: {reason}",
-  "roadbuild.status.fallback_no_junction": "(Colocado sem cruzamento: {reason})"
+  "roadbuild.status.fallback_no_junction": "(Colocado sem cruzamento: {reason})",
+  "roadbuild.height.nudged": "Altura final da estrada definida para {height, number, 0.00} m ({delta, number, +0.00;-0.00} m). Prima / para seguir o terreno.",
+  "roadbuild.height.follow": "Modo de altura reposto para Seguir terreno."
 }

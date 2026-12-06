@@ -570,6 +570,22 @@ namespace OmsiMapEditor.UI
             endHeightField.SetValueWithoutNotify(height.ToString("0.00", CultureInfo.InvariantCulture));
         }
 
+        /// <summary>
+        /// Steps the target end height by <paramref name="delta"/> metres, switching to Manual mode if needed (seeding from
+        /// <paramref name="seedHeight"/> when leaving terrain/smooth mode). Returns the new target height.
+        /// </summary>
+        public double NudgeEndHeight(double delta, double seedHeight)
+        {
+            var baseHeight = HeightMode == OmsiRoadHeightMode.Manual ? (EndHeight ?? seedHeight) : seedHeight;
+            var next = Math.Round((baseHeight + delta) * 100.0) / 100.0;
+            endHeightField.SetValueWithoutNotify(next.ToString("0.00", CultureInfo.InvariantCulture));
+            if (HeightMode != OmsiRoadHeightMode.Manual)
+                SetHeightMode(OmsiRoadHeightMode.Manual);
+            else
+                SettingsChanged?.Invoke();
+            return next;
+        }
+
         /// <summary>What the road under the pointer would be, or the next step to take.</summary>
         public void ShowPlan(string text, bool problem)
         {

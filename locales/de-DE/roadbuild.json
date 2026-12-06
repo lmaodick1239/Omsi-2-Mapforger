@@ -86,5 +86,7 @@
   "roadbuild.parking.done_list": "{n} Parkplätze an die Straße gesetzt; Autos können in {in} davon einparken (die übrigen liegen zu nah am Ende eines Straßenstücks). Die Karte hatte keine Parkliste, deshalb wurde eine geschrieben.",
   "roadbuild.path_type.chosen": "Pfadtyp {name} gewählt, {width, number, 0.##} m breit.",
   "roadbuild.path_type.failed": "Der Pfadtyp konnte nicht angelegt werden: {reason}",
-  "roadbuild.status.fallback_no_junction": "(Ohne Kreuzung gebaut: {reason})"
+  "roadbuild.status.fallback_no_junction": "(Ohne Kreuzung gebaut: {reason})",
+  "roadbuild.height.nudged": "Endhöhe der Straße auf {height, number, 0.00} m gesetzt ({delta, number, +0.00;-0.00} m). / setzt auf Gelände folgen zurück.",
+  "roadbuild.height.follow": "Höhenmodus auf Gelände folgen zurückgesetzt."
 }

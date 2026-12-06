@@ -5089,6 +5089,36 @@ namespace OmsiMapEditor.UI
             return join != null && join.IsFree ? join : null;
         }
 
+        /// <summary>
+        /// Steps the road tool's target end height by <paramref name="delta"/> metres (Transport Fever-style , / . hotkeys),
+        /// automatically switching to Manual height mode seeded from the current preview or start/terrain height.
+        /// </summary>
+        private void NudgeRoadHeight(double delta)
+        {
+            if (roadPanel == null || currentSummary == null)
+                return;
+            var seed = roadPanel.EndHeight ?? 0.0;
+            if (roadPanel.HeightMode != OmsiRoadHeightMode.Manual)
+            {
+                if (roadStarted && !roadStartHeight.HasValue && roadTerrain != null && roadTerrain.TryGetHeight(roadStart.X, roadStart.Y, out var startGround))
+                    roadStartHeight = startGround;
+                if (roadStarted && roadPointer.HasValue)
+                {
+                    var currentPlan = PlanRoad(roadPointer.Value, out _, out _, out _);
+                    if (!currentPlan.HasErrors && currentPlan.Pieces.Count > 0)
+                        seed = currentPlan.EndHeight;
+                    else if (roadStartHeight.HasValue)
+                        seed = roadStartHeight.Value;
+                }
+                else if (roadStarted && roadStartHeight.HasValue)
+                    seed = roadStartHeight.Value;
+                else if (roadPointer.HasValue && roadTerrain != null && roadTerrain.TryGetHeight(roadPointer.Value.X, roadPointer.Value.Y, out var ground))
+                    seed = ground;
+            }
+            var next = roadPanel.NudgeEndHeight(delta, seed);
+            SetStatusT("roadbuild.height.nudged", ("height", next), ("delta", delta));
+        }
+
         /// <summary>Goes on building from the end of the last spline of a change.</summary>
         private void ContinueRoadFrom(OmsiSplineChange change)
         {
@@ -5106,6 +5136,8 @@ namespace OmsiMapEditor.UI
             roadStart = roadStartJoin.Position(currentSummary.TileSizeMeters);
             roadStartHeading = roadStartJoin.OutwardHeadingDegrees;
             roadStartHeight = roadStartJoin.Height;
+            if (roadPanel != null && roadPanel.HeightMode == OmsiRoadHeightMode.Manual && roadStartHeight.HasValue)
+                roadPanel.SuggestEndHeight(roadStartHeight.Value);
             UpdateRoadPreview();
         }
 
@@ -7832,6 +7864,20 @@ namespace OmsiMapEditor.UI
                     mapCanvas.PlacementHeading += evt.shiftKey ? -PlacementRotationStep : PlacementRotationStep;
                     objectsPanel?.ShowHeading(mapCanvas.PlacementHeading);
                     SetStatusT("place.status.heading", ("path", placementAsset), ("heading", mapCanvas.PlacementHeading));
+                    evt.StopPropagation();
+                }
+                else if ((evt.keyCode == KeyCode.Period || evt.keyCode == KeyCode.Comma) && activeTool == EditorTool.Road && roadPanel != null &&
+                         !roadPanel.CrossingMode && !roadPanel.ParkingMode && !evt.altKey)
+                {
+                    var step = evt.shiftKey ? 0.25 : 1.0;
+                    NudgeRoadHeight(evt.keyCode == KeyCode.Period ? step : -step);
+                    evt.StopPropagation();
+                }
+                else if (evt.keyCode == KeyCode.Slash && !evt.shiftKey && !evt.altKey && activeTool == EditorTool.Road && roadPanel != null &&
+                         !roadPanel.CrossingMode && !roadPanel.ParkingMode)
+                {
+                    roadPanel.SetHeightMode(OmsiRoadHeightMode.FollowTerrain);
+                    SetStatusT("roadbuild.height.follow");
                     evt.StopPropagation();
                 }
                 else if (evt.keyCode == KeyCode.Delete && selection.Count > 0)

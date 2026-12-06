@@ -99,5 +99,7 @@
   "roadbuild.parking.done_list": "{n} posti messi lungo la strada; le auto possono parcheggiare in {in} (gli altri sono troppo vicini alla fine di un pezzo di strada). La mappa non aveva un elenco di auto parcheggiate, ne è stato scritto uno.",
   "roadbuild.path_type.chosen": "Tipo di percorso {name} scelto, largo {width, number, 0.##} m.",
   "roadbuild.path_type.failed": "Impossibile creare il tipo di percorso: {reason}",
-  "roadbuild.status.fallback_no_junction": "(Posizionato senza incrocio: {reason})"
+  "roadbuild.status.fallback_no_junction": "(Posizionato senza incrocio: {reason})",
+  "roadbuild.height.nudged": "Altezza finale della strada impostata a {height, number, 0.00} m ({delta, number, +0.00;-0.00} m). Premi / per seguire il terreno.",
+  "roadbuild.height.follow": "Modalità altezza reimpostata su Segui terreno."
 }
