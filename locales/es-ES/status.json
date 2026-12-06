@@ -91,5 +91,8 @@
   "terrain.spline.failed": "No se pudo ajustar el terreno al spline #{id}: {reason}",
   "terrain.spline.unchanged": "El terreno ya coincide con el spline #{id}.",
   "terrain.spline.step": "Terreno al spline #{id}",
-  "terrain.spline.done": "Terreno ajustado al spline #{id} ({tiles, plural, one {# baldosa} other {# baldosas}}). Ctrl+Z deshace."
+  "terrain.spline.done": "Terreno ajustado al spline #{id} ({tiles, plural, one {# baldosa} other {# baldosas}}). Ctrl+Z deshace.",
+  "terrain.spline.unhooked": "Spline #{id} desvinculado del terreno (se mantiene la altura actual).",
+  "terrain.spline.not_hooked": "El spline #{id} no está vinculado al terreno.",
+  "terrain.spline.unhook_failed": "No se pudo desvincular el spline #{id} del terreno: {reason}"
 }

@@ -91,5 +91,8 @@
   "terrain.spline.failed": "Nepodařilo se přizpůsobit terén splinu #{id}: {reason}",
   "terrain.spline.unchanged": "Terén již odpovídá splinu #{id}.",
   "terrain.spline.step": "Terén ke splinu #{id}",
-  "terrain.spline.done": "Terén přizpůsoben splinu #{id} ({tiles, plural, one {# dlaždice} few {# dlaždice} many {# dlaždic} other {# dlaždic}}). Ctrl+Z vrátí změnu zpět."
+  "terrain.spline.done": "Terén přizpůsoben splinu #{id} ({tiles, plural, one {# dlaždice} few {# dlaždice} many {# dlaždic} other {# dlaždic}}). Ctrl+Z vrátí změnu zpět.",
+  "terrain.spline.unhooked": "Splina #{id} odpojena od terénu (aktuální výška terénu zachována).",
+  "terrain.spline.not_hooked": "Splina #{id} není připojena k terénu.",
+  "terrain.spline.unhook_failed": "Splinu #{id} se nepodařilo odpojit od terénu: {reason}"
 }

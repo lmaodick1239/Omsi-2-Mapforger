@@ -91,5 +91,8 @@
   "terrain.spline.failed": "Não foi possível ajustar o terreno ao spline #{id}: {reason}",
   "terrain.spline.unchanged": "O terreno já corresponde ao spline #{id}.",
   "terrain.spline.step": "Terreno ao spline #{id}",
-  "terrain.spline.done": "Terreno ajustado ao spline #{id} ({tiles, plural, one {# mosaico} other {# mosaicos}}). Ctrl+Z desfaz."
+  "terrain.spline.done": "Terreno ajustado ao spline #{id} ({tiles, plural, one {# mosaico} other {# mosaicos}}). Ctrl+Z desfaz.",
+  "terrain.spline.unhooked": "Spline #{id} desvinculada do terreno (altura atual mantida).",
+  "terrain.spline.not_hooked": "A spline #{id} não está vinculada ao terreno.",
+  "terrain.spline.unhook_failed": "Não foi possível desvincular a spline #{id} do terreno: {reason}"
 }

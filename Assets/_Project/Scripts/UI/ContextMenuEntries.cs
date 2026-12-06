@@ -43,6 +43,7 @@ namespace OmsiMapEditor.UI
         DeleteEntryPoint,
         EditSplineHeights,
         FitTerrainToSpline,
+        UnhookSplineTerrain,
         DeleteSpline,
         ChangeSplineType,
         DeleteSplineInVariant,
@@ -126,6 +127,9 @@ namespace OmsiMapEditor.UI
 
         /// <summary>The object is a signal head whose crossing is a junction the editor made.</summary>
         public bool IsHeadOfMadeCrossing;
+
+        /// <summary>The spline is currently hooked to terrain alignment (via [spline_terrain_align] or "Terrain to spline").</summary>
+        public bool SplineTerrainHooked;
     }
 
     /// <summary>
@@ -277,6 +281,8 @@ namespace OmsiMapEditor.UI
             {
                 Item(entries, ContextMenuAction.EditSplineHeights, "context.spline_heights");
                 Item(entries, ContextMenuAction.FitTerrainToSpline, "context.terrain_to_spline");
+                if (state.SplineTerrainHooked)
+                    Item(entries, ContextMenuAction.UnhookSplineTerrain, "context.unhook_terrain");
             }
             if (state.PathsGroupShown)
                 Item(entries, ContextMenuAction.OpenPaths, "context.paths");

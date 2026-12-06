@@ -62,5 +62,9 @@
   "inspector.count_splines": "{count, plural, one {# spline} other {# splines}}",
   "inspector.delete_splines": "Delete {count, plural, one {# spline} other {# splines}}",
   "inspector.view.full": "Show the full inspector",
-  "inspector.view.compact": "Show the compact inspector"
+  "inspector.view.compact": "Show the compact inspector",
+  "inspector.unhook_terrain": "Unhook from terrain",
+  "@inspector.unhook_terrain": "Button in the spline inspector to unhook the spline from terrain alignment while keeping the terrain at its current height",
+  "inspector.unhook_terrain.tooltip": "Detach this spline from terrain alignment while keeping the terrain baked at its current height.",
+  "@inspector.unhook_terrain.tooltip": "Tooltip for the Unhook from terrain button in the spline inspector"
 }

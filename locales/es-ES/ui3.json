@@ -62,5 +62,7 @@
   "inspector.view.full": "Mostrar el inspector completo",
   "inspector.view.compact": "Mostrar el inspector compacto",
   "inspector.terrain_to_spline": "Ajustar terreno al spline",
-  "inspector.terrain_to_spline.tooltip": "Adapta el terreno directamente a este spline, sobrescribiendo el terreno existente de los splines cercanos."
+  "inspector.terrain_to_spline.tooltip": "Adapta el terreno directamente a este spline, sobrescribiendo el terreno existente de los splines cercanos.",
+  "inspector.unhook_terrain": "Desvincular del terreno",
+  "inspector.unhook_terrain.tooltip": "Desvincula este spline del ajuste de terreno manteniendo el terreno en su altura actual."
 }

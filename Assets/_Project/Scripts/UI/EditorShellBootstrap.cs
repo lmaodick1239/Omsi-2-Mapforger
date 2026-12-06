@@ -3808,6 +3808,43 @@ namespace OmsiMapEditor.UI
             SetStatusT("terrain.spline.done", ("id", id), ("tiles", change.Tiles.Count));
         }
 
+        /// <summary>Unhooks the selected spline from terrain alignment while keeping the terrain at its current height.</summary>
+        private void UnhookSelectedSplineTerrain()
+        {
+            if (selectedSpline == null || currentSummary == null || !CanEdit)
+                return;
+            var id = selectedSpline.Id;
+            var tile = currentSummary.Tiles.Find(candidate => candidate.Splines.Exists(spline => spline.Id == id));
+            var record = tile?.Splines.Find(candidate => candidate.Id == id);
+            if (record == null)
+                return;
+            OmsiSplineChange change;
+            bool unhooked;
+            try
+            {
+                change = session.UnhookSplineTerrain(currentSummary, tile, record, out unhooked);
+            }
+            catch (Exception exception) when (exception is InvalidOperationException || exception is IOException || exception is InvalidDataException)
+            {
+                Debug.LogException(exception);
+                SetStatusT("terrain.spline.unhook_failed", ("id", id), ("reason", exception.Message));
+                return;
+            }
+            if (!unhooked)
+            {
+                SetStatusT("terrain.spline.not_hooked", ("id", id));
+                return;
+            }
+            if (change != null)
+            {
+                PushHistory(new ObjectEditStep { SplineChange = change });
+                RefreshSplineViews(change);
+            }
+            else
+                RenderInspector();
+            SetStatusT("terrain.spline.unhooked", ("id", id));
+        }
+
         /// <summary>
         /// Fits the terrain anew around every road built here with terrain alignment, such as roads built before the way of
         /// fitting changed. The terrain follows from the original terrain and the roads alone, so this is no undo step.
@@ -11264,6 +11301,16 @@ namespace OmsiMapEditor.UI
                     };
                     terrainToSpline.AddToClassList("map-control-button");
                     body.Add(terrainToSpline);
+                    if (session != null && session.IsTerrainHooked(spline))
+                    {
+                        var unhook = new Button(UnhookSelectedSplineTerrain)
+                        {
+                            text = Loc.T("inspector.unhook_terrain"),
+                            tooltip = Loc.T("inspector.unhook_terrain.tooltip")
+                        };
+                        unhook.AddToClassList("map-control-button");
+                        body.Add(unhook);
+                    }
                     if (session.IsBuiltHere(spline))
                     {
                         var aligned = spline.AlignsTerrain;

@@ -91,5 +91,11 @@
   "terrain.all.fitted": "Terrain fitted again on {count, plural, one {# tile} other {# tiles}}.",
   "status.ready": "Ready",
   "status.hint.more": "+{count} more",
-  "status.no_map": "No map loaded"
+  "status.no_map": "No map loaded",
+  "terrain.spline.unhooked": "Spline #{id} unhooked from terrain (current terrain height kept).",
+  "@terrain.spline.unhooked": "Status message after unhooking a spline from terrain alignment",
+  "terrain.spline.not_hooked": "Spline #{id} is not hooked to terrain.",
+  "@terrain.spline.not_hooked": "Status message when unhooking a spline that is not hooked to terrain",
+  "terrain.spline.unhook_failed": "Could not unhook spline #{id} from terrain: {reason}",
+  "@terrain.spline.unhook_failed": "Status message when unhooking a spline from terrain fails"
 }

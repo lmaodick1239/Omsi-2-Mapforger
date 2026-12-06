@@ -91,5 +91,8 @@
   "terrain.spline.failed": "Impossibile adattare il terreno allo spline #{id}: {reason}",
   "terrain.spline.unchanged": "Il terreno corrisponde già allo spline #{id}.",
   "terrain.spline.step": "Terreno su spline #{id}",
-  "terrain.spline.done": "Terreno adattato allo spline #{id} ({tiles, plural, one {# riquadro} other {# riquadri}}). Ctrl+Z annulla."
+  "terrain.spline.done": "Terreno adattato allo spline #{id} ({tiles, plural, one {# riquadro} other {# riquadri}}). Ctrl+Z annulla.",
+  "terrain.spline.unhooked": "Spline #{id} scollegata dal terreno (altezza attuale mantenuta).",
+  "terrain.spline.not_hooked": "La spline #{id} non è collegata al terreno.",
+  "terrain.spline.unhook_failed": "Impossibile scollegare la spline #{id} dal terreno: {reason}"
 }

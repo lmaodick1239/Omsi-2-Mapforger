@@ -91,5 +91,8 @@
   "terrain.spline.failed": "Nie udało się dopasować terenu do splajnu #{id}: {reason}",
   "terrain.spline.unchanged": "Teren już odpowiada splajnowi #{id}.",
   "terrain.spline.step": "Teren do splajnu #{id}",
-  "terrain.spline.done": "Teren dopasowany do splajnu #{id} ({tiles, plural, one {# kafelek} few {# kafelki} many {# kafelków} other {# kafelków}}). Ctrl+Z cofa zmianę."
+  "terrain.spline.done": "Teren dopasowany do splajnu #{id} ({tiles, plural, one {# kafelek} few {# kafelki} many {# kafelków} other {# kafelków}}). Ctrl+Z cofa zmianę.",
+  "terrain.spline.unhooked": "Splajn #{id} odłączony od terenu (zachowano bieżącą wysokość).",
+  "terrain.spline.not_hooked": "Splajn #{id} nie jest podłączony do terenu.",
+  "terrain.spline.unhook_failed": "Nie udało się odłączyć splajnu #{id} od terenu: {reason}"
 }

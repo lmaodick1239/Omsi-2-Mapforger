@@ -44,5 +44,6 @@
   "context.reason.readonly_map": "Niedostępne w mapie tylko do odczytu ani w wariancie chrono.",
   "context.reason.few_arms": "Wymaga skrzyżowania z co najmniej dwoma dojazdami.",
   "bar.objects.tooltip": "Obiekty: wszystkie obiekty umieszczone na mapie, z wyszukiwaniem; kliknięcie wybiera obiekt i pokazuje go.",
-  "context.terrain_to_spline": "Dopasuj teren do splajnu"
+  "context.terrain_to_spline": "Dopasuj teren do splajnu",
+  "context.unhook_terrain": "Odłącz od terenu"
 }

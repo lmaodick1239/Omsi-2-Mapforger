@@ -68,5 +68,8 @@
   "terrain.spline.failed": "Gelände konnte nicht an Spline #{id} angepasst werden: {reason}",
   "terrain.spline.unchanged": "Das Gelände passt bereits zu Spline #{id}.",
   "terrain.spline.step": "Gelände an Spline #{id}",
-  "terrain.spline.done": "Gelände an Spline #{id} angepasst ({tiles, plural, one {# Kachel} other {# Kacheln}}). Strg+Z macht es rückgängig."
+  "terrain.spline.done": "Gelände an Spline #{id} angepasst ({tiles, plural, one {# Kachel} other {# Kacheln}}). Strg+Z macht es rückgängig.",
+  "terrain.spline.unhooked": "Spline #{id} vom Gelände gelöst (aktuelle Geländehöhe beibehalten).",
+  "terrain.spline.not_hooked": "Spline #{id} ist nicht mit dem Gelände verknüpft.",
+  "terrain.spline.unhook_failed": "Spline #{id} konnte nicht vom Gelände gelöst werden: {reason}"
 }

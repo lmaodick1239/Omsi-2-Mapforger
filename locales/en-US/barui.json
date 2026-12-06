@@ -44,5 +44,7 @@
   "context.reason.foreign_junction": "Only junctions made with MapWorks can be changed.",
   "context.reason.readonly_map": "Not available in a read-only map or a chrono variant.",
   "context.reason.few_arms": "Needs a junction with at least two approaches.",
-  "bar.objects.tooltip": "Objects: every object placed on the map, with a search; click one to select it and show it."
+  "bar.objects.tooltip": "Objects: every object placed on the map, with a search; click one to select it and show it.",
+  "context.unhook_terrain": "Unhook from terrain",
+  "@context.unhook_terrain": "Spline context menu item to detach a spline from terrain alignment while keeping the current terrain height"
 }
