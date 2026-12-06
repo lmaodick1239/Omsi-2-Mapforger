@@ -23,9 +23,14 @@ namespace OmsiMapEditor.World
     /// </summary>
     public sealed partial class MapObjectRenderer
     {
-        private const int ReadWorkers = 8;
+        private static int ReadWorkerCount()
+        {
+            return Math.Max(8, Math.Min(16, Environment.ProcessorCount));
+        }
+
         private const int MaxInFlightKinds = 24;
         private const int PreparedTextureBudgetBytes = 64 * 1024 * 1024;
+        private const float VisibleScanIntervalSeconds = 0.1f;
 
         /// <summary>Placements are updated at most this often while kinds arrive.</summary>
         private const float StreamPlacementSeconds = 0.5f;
@@ -35,9 +40,11 @@ namespace OmsiMapEditor.World
         {
             public string InstallationRoot;
             public IOmsiFileSource Source;
+            public int MaxTextureSize;
+            public ConcurrentDictionary<string, string> SharedTexturePaths;
             public List<KeyValuePair<long, string>> Tiles;
             public int NextTile = -1;
-            public int WorkersOnTerrain = ReadWorkers;
+            public int WorkersOnTerrain;
             public readonly ConcurrentDictionary<long, OmsiTerrain> Terrains = new ConcurrentDictionary<long, OmsiTerrain>();
             public bool TerrainsTaken;
 
@@ -55,6 +62,7 @@ namespace OmsiMapEditor.World
             public readonly List<string> Problems = new List<string>();
             public readonly CancellationTokenSource Cancel = new CancellationTokenSource();
             public Task Workers;
+            public int TotalKinds;
             public int ReadAttemptsFinished;
             public int PreparedTextureBytes;
             public int PreparedTextures;
@@ -91,9 +99,53 @@ namespace OmsiMapEditor.World
         private string lastTexturePreparation;
         private readonly List<KindData> streamUploads = new List<KindData>();
         private float nextStreamPlacement;
+        private float nextVisibleScan;
 
         /// <summary>How long the last update of the placements took.</summary>
         private float lastPlacementSeconds;
+
+        /// <summary>Returns live progress of object model and texture loading for UI indicators.</summary>
+        public AssetLoadingProgress GetLoadingProgress()
+        {
+            var reading = stream;
+            if (reading != null && reading.TotalKinds > 0)
+            {
+                return new AssetLoadingProgress
+                {
+                    Active = true,
+                    Completed = reading.Kinds,
+                    Total = reading.TotalKinds,
+                    SecondaryCompleted = Volatile.Read(ref reading.ReadAttemptsFinished),
+                    SecondaryTotal = reading.TotalKinds,
+                    ResidentTextures = textures.Count
+                };
+            }
+            if (loading != null)
+            {
+                return new AssetLoadingProgress
+                {
+                    Active = true,
+                    Completed = 0,
+                    Total = Math.Max(1, loadingTotalKinds),
+                    SecondaryCompleted = Volatile.Read(ref loadingReadKinds),
+                    SecondaryTotal = Math.Max(1, loadingTotalKinds),
+                    ResidentTextures = textures.Count
+                };
+            }
+            if (pending != null && pending.Kinds.Count > 0)
+            {
+                return new AssetLoadingProgress
+                {
+                    Active = true,
+                    Completed = pendingKind,
+                    Total = pending.Kinds.Count,
+                    SecondaryCompleted = pending.Kinds.Count,
+                    SecondaryTotal = pending.Kinds.Count,
+                    ResidentTextures = textures.Count
+                };
+            }
+            return new AssetLoadingProgress { Active = false, ResidentTextures = textures.Count };
+        }
 
         public string DescribeObjectLoading()
         {
@@ -126,29 +178,144 @@ namespace OmsiMapEditor.World
         }
 
         /// <summary>Starts the workers on the terrain of <paramref name="tiles"/> and the kinds of the map, each with the tiles it stands in.</summary>
-        private void StartStream(List<KeyValuePair<long, string>> tiles, Dictionary<string, List<OmsiTileSummary>> kindTiles, IOmsiFileSource source,
-            string root)
+        private void StartStream(List<KeyValuePair<long, string>> tiles, List<KeyValuePair<string, Vector2[]>> waiting, IOmsiFileSource source,
+            string root, bool terrainsAlreadyTaken = false)
         {
-            var waiting = new List<KeyValuePair<string, Vector2[]>>(kindTiles.Count);
-            foreach (var pair in kindTiles)
+            var workerCount = ReadWorkerCount();
+            stream = new KindStream
             {
-                var middles = new Vector2[pair.Value.Count];
-                for (var index = 0; index < middles.Length; index++)
-                {
-                    var tile = pair.Value[index];
-                    middles[index] = new Vector2((float)((tile.X + 0.5) * tileSize - originX), (float)((tile.Y + 0.5) * tileSize - originY));
-                }
-                waiting.Add(new KeyValuePair<string, Vector2[]>(pair.Key, middles));
-            }
-            stream = new KindStream { InstallationRoot = root, Source = source, Tiles = tiles, Waiting = waiting };
+                InstallationRoot = root,
+                Source = source,
+                MaxTextureSize = ObjectLoadingSettings.NormalizeMaxTextureSize(MaxTextureSize),
+                SharedTexturePaths = sharedTexturePaths,
+                Tiles = tiles,
+                WorkersOnTerrain = terrainsAlreadyTaken ? 0 : workerCount,
+                TerrainsTaken = terrainsAlreadyTaken,
+                Waiting = waiting,
+                TotalKinds = waiting.Count
+            };
             streamUploads.Clear();
             nextStreamPlacement = 0f;
+        }
+
+        private void EnqueueStreamKinds(List<KeyValuePair<string, Vector2[]>> additions)
+        {
+            if (additions == null || additions.Count == 0 || summary == null)
+                return;
+            var reading = stream;
+            if (reading != null && reading.Workers != null && !reading.Workers.IsCompleted)
+            {
+                lock (reading.Waiting)
+                {
+                    reading.Waiting.AddRange(additions);
+                    reading.TotalKinds += additions.Count;
+                }
+                return;
+            }
+            if (reading == null)
+            {
+                StartStream(new List<KeyValuePair<long, string>>(), additions, loadedSource, installationRoot, terrainsAlreadyTaken: true);
+                FollowView(stream);
+                StartWorkers(stream);
+            }
+            else if (reading.Workers == null)
+            {
+                lock (reading.Waiting)
+                {
+                    reading.Waiting.AddRange(additions);
+                    reading.TotalKinds += additions.Count;
+                }
+            }
+        }
+
+        /// <summary>Scans tiles intersecting the current camera frustum (+ 1-tile prefetch ring) and queues any unloaded kinds.</summary>
+        private void QueueVisibleTileKinds(bool force = false)
+        {
+            if (summary == null || targetCamera == null || !targetCamera.enabled || !objectsVisible || IsZoomedOutForObjects || !terrainsReady)
+                return;
+            if (ground != null && ground.IsReading)
+                return;
+            if (!force && Time.unscaledTime < nextVisibleScan)
+                return;
+            nextVisibleScan = Time.unscaledTime + VisibleScanIntervalSeconds;
+
+            GeometryUtility.CalculateFrustumPlanes(targetCamera, frustum);
+            var visibleCoords = new HashSet<long>();
+            var visibleTiles = new List<OmsiTileSummary>();
+            var halfTile = (float)(tileSize * 0.5);
+            var tileExtent = new Vector3((float)tileSize, 4000f, (float)tileSize);
+            foreach (var tile in summary.Tiles)
+            {
+                if (!tile.IsAvailable || !visibilityWindow.ContainsTile(tile.X, tile.Y))
+                    continue;
+                var center = new Vector3((float)(tile.X * tileSize - originX) + halfTile, 0f, (float)(tile.Y * tileSize - originY) + halfTile);
+                if (!GeometryUtility.TestPlanesAABB(frustum, new Bounds(center, tileExtent)))
+                    continue;
+                visibleTiles.Add(tile);
+                visibleCoords.Add(TileKey(tile.X, tile.Y));
+            }
+            if (visibleTiles.Count == 0)
+                return;
+
+            // Add a 1-tile prefetch ring around visible tiles (still within visibilityWindow).
+            var prefetchTiles = new List<OmsiTileSummary>();
+            foreach (var tile in summary.Tiles)
+            {
+                if (!tile.IsAvailable || !visibilityWindow.ContainsTile(tile.X, tile.Y))
+                    continue;
+                if (visibleCoords.Contains(TileKey(tile.X, tile.Y)))
+                    continue;
+                var near = false;
+                for (var dx = -1; dx <= 1 && !near; dx++)
+                    for (var dy = -1; dy <= 1 && !near; dy++)
+                        if ((dx != 0 || dy != 0) && visibleCoords.Contains(TileKey(tile.X + dx, tile.Y + dy)))
+                            near = true;
+                if (near)
+                    prefetchTiles.Add(tile);
+            }
+
+            var additions = new List<KeyValuePair<string, Vector2[]>>();
+            void TryAdd(OmsiTileSummary tile, string assetPath)
+            {
+                if (string.IsNullOrWhiteSpace(assetPath) || !requestedKinds.Add(assetPath))
+                    return;
+                if (allKindMiddles.TryGetValue(assetPath, out var middles))
+                    additions.Add(new KeyValuePair<string, Vector2[]>(assetPath, middles));
+                else
+                {
+                    var middle = new[] { new Vector2((float)((tile.X + 0.5) * tileSize - originX), (float)((tile.Y + 0.5) * tileSize - originY)) };
+                    additions.Add(new KeyValuePair<string, Vector2[]>(assetPath, middle));
+                }
+            }
+            void CollectFrom(List<OmsiTileSummary> sourceTiles)
+            {
+                foreach (var tile in sourceTiles)
+                {
+                    string previous = null;
+                    foreach (var item in tile.Objects)
+                    {
+                        if (ReferenceEquals(item.AssetPath, previous))
+                            continue;
+                        previous = item.AssetPath;
+                        TryAdd(tile, item.AssetPath);
+                    }
+                    foreach (var attached in tile.AttachedObjects)
+                        TryAdd(tile, attached.AssetPath);
+                    foreach (var row in tile.SplineAttachments)
+                        TryAdd(tile, row.AssetPath);
+                }
+            }
+
+            CollectFrom(visibleTiles);
+            CollectFrom(prefetchTiles);
+            if (additions.Count > 0)
+                EnqueueStreamKinds(additions);
         }
 
         /// <summary>Starts the workers; their files wait on the disk until the ground's are read.</summary>
         private static void StartWorkers(KindStream reading)
         {
-            var workers = new Task[ReadWorkers];
+            var workers = new Task[ReadWorkerCount()];
             for (var index = 0; index < workers.Length; index++)
                 workers[index] = Task.Run(() => ReadStream(reading));
             reading.Workers = Task.WhenAll(workers);
@@ -179,14 +346,15 @@ namespace OmsiMapEditor.World
             }
             Interlocked.Decrement(ref reading.WorkersOnTerrain);
 
-            var catalog = new OmsiObjectModelCatalog(reading.InstallationRoot);
+            var catalog = new OmsiObjectModelCatalog(reading.InstallationRoot, reading.SharedTexturePaths);
+            var maxTextureSize = reading.MaxTextureSize;
             Func<string, TextureData> texture = relativePath => reading.Textures.GetOrAdd(relativePath, key => new Lazy<TextureData>(() =>
             {
-                var data = ReadTextureFile(reading.InstallationRoot, key, out var problem);
+                var data = ReadTextureFile(reading.InstallationRoot, key, out var problem, maxTextureSize);
                 if (data.Encoded != null && !reading.Cancel.IsCancellationRequested)
                 {
                     var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                    data.Prepared = ObjectTexturePreparation.TryDecode(data.Encoded, reading.ReserveTextureBytes, reading.ReleaseTextureBytes);
+                    data.Prepared = ObjectTexturePreparation.TryDecode(data.Encoded, reading.ReserveTextureBytes, reading.ReleaseTextureBytes, maxTextureSize);
                     Interlocked.Add(ref reading.PreparationTicks, System.Diagnostics.Stopwatch.GetTimestamp() - started);
                     if (data.Prepared != null)
                     {
@@ -301,6 +469,7 @@ namespace OmsiMapEditor.World
                     if (!terrainVersions.ContainsKey(pair.Key))
                         terrains[pair.Key] = pair.Value;
                 reading.TerrainsTaken = true;
+                terrainsReady = true;
             }
             while (reading.Finished.TryDequeue(out var kind))
                 streamUploads.Add(kind);
@@ -341,8 +510,11 @@ namespace OmsiMapEditor.World
 
             lastTexturePreparation = DescribeTexturePreparation(reading);
             stream = null;
-            using (PerformanceProfiler.Active.Scope(ProfilerScopeId.ObjectsMaterialReorder))
-                RenewMaterialsInMapOrder();
+            if (!LoadVisibleOnly)
+            {
+                using (PerformanceProfiler.Active.Scope(ProfilerScopeId.ObjectsMaterialReorder))
+                    RenewMaterialsInMapOrder();
+            }
             placementsDirty = true;
             NotifyModelsChanged();
             if (reading.Workers.IsFaulted)
@@ -353,7 +525,8 @@ namespace OmsiMapEditor.World
             }
             if (reading.Problems.Count > 0)
                 Debug.LogWarning("Object models: " + reading.Problems.Count + " problem(s)\n" + string.Join("\n", reading.Problems));
-            Loaded?.Invoke(Loc.T("world.objects.ready", ("kinds", reading.Kinds), ("textures", textures.Count), ("problems", reading.Problems.Count))); // the first problem is in the log above
+            if (reading.TotalKinds > 0)
+                Loaded?.Invoke(Loc.T("world.objects.ready", ("kinds", reading.Kinds), ("textures", textures.Count), ("problems", reading.Problems.Count))); // the first problem is in the log above
         }
 
         /// <summary>A texture the workers read, for uploading; null when it is not theirs or not read yet.</summary>

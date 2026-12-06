@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using OmsiMapEditor.Core;
 using OmsiMapEditor.Core.Localization;
@@ -154,9 +156,16 @@ namespace OmsiMapEditor.World
         private int generation;
         private int loadingGeneration;
         private Task<LoadData> loading;
+        private int loadingTotalKinds;
+        private int loadingReadKinds;
         private LoadData pending;
         private int pendingKind;
         private bool placementsDirty;
+        private IOmsiFileSource loadedSource;
+        private bool terrainsReady;
+        private bool wasZoomedOutForObjects;
+        private readonly ConcurrentDictionary<string, string> sharedTexturePaths = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Vector2[]> allKindMiddles = new Dictionary<string, Vector2[]>(StringComparer.OrdinalIgnoreCase);
 
         // Kinds requested once; a kind whose files are missing is not read again and again.
         private readonly HashSet<string> requestedKinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -230,10 +239,47 @@ namespace OmsiMapEditor.World
         /// <summary>In the 3D view trees stand as crossed planes; from above they show their crown.</summary>
         public bool ThreeDimensional { get; set; }
 
+        /// <summary>When true, only objects in visible tiles (+ 1-tile prefetch ring) are loaded instead of the entire map.</summary>
+        public bool LoadVisibleOnly { get; set; } = ObjectLoadingSettings.DefaultLoadVisibleOnly;
+
+        /// <summary>In 2D mode, objects are deferred while meters-per-pixel exceeds this threshold (0 = always load).</summary>
+        public float ZoomThresholdMetersPerPixel { get; set; } = ObjectLoadingSettings.DefaultZoomThresholdMetersPerPixel;
+
+        /// <summary>Maximum edge length in pixels for decoded object textures.</summary>
+        public int MaxTextureSize { get; set; } = ObjectLoadingSettings.DefaultMaxTextureSize;
+
+        /// <summary>Current 2D map scale in metres per pixel, updated by the shell each frame.</summary>
+        public float CurrentMetersPerPixel { get; set; }
+
+        /// <summary>True when in 2D view zoomed out past <see cref="ZoomThresholdMetersPerPixel"/>.</summary>
+        public bool IsZoomedOutForObjects =>
+            !ThreeDimensional &&
+            ZoomThresholdMetersPerPixel > ObjectLoadingSettings.AlwaysLoadThreshold &&
+            CurrentMetersPerPixel > ZoomThresholdMetersPerPixel;
+
         public bool ObjectsVisible
         {
             get => objectsVisible;
             set => objectsVisible = value;
+        }
+
+        /// <summary>Re-evaluates queued object kinds after user loading settings change.</summary>
+        public void OnLoadingSettingsChanged()
+        {
+            if (summary == null)
+                return;
+            nextVisibleScan = 0f;
+            if (!LoadVisibleOnly)
+            {
+                var remaining = new List<KeyValuePair<string, Vector2[]>>();
+                foreach (var pair in allKindMiddles)
+                    if (requestedKinds.Add(pair.Key))
+                        remaining.Add(pair);
+                if (remaining.Count > 0)
+                    EnqueueStreamKinds(remaining);
+                return;
+            }
+            QueueVisibleTileKinds(force: true);
         }
 
         /// <summary>Limits rendered and pickable object tiles to <paramref name="window"/>.</summary>
@@ -283,10 +329,12 @@ namespace OmsiMapEditor.World
                 return;
 
             summary = map;
+            loadedSource = source;
             installationRoot = installationRootPath;
             tileSize = map.TileSizeMeters;
             originX = mapOriginX;
             originY = mapOriginY;
+            terrainsReady = false;
             var tiles = new List<KeyValuePair<long, string>>();
             var kindTiles = new Dictionary<string, List<OmsiTileSummary>>(StringComparer.OrdinalIgnoreCase);
             foreach (var tile in map.Tiles)
@@ -294,6 +342,18 @@ namespace OmsiMapEditor.World
                 if (!tile.IsAvailable)
                     continue;
                 tiles.Add(new KeyValuePair<long, string>(TileKey(tile.X, tile.Y), tile.FileName));
+                void RegisterAsset(string assetPath)
+                {
+                    if (string.IsNullOrWhiteSpace(assetPath))
+                        return;
+                    if (!kindTiles.TryGetValue(assetPath, out var standing))
+                    {
+                        mapOrder[assetPath] = kindTiles.Count;
+                        kindTiles[assetPath] = standing = new List<OmsiTileSummary>();
+                    }
+                    if (standing.Count == 0 || standing[standing.Count - 1] != tile)
+                        standing.Add(tile);
+                }
                 string previous = null;
                 foreach (var item in tile.Objects)
                 {
@@ -301,17 +361,31 @@ namespace OmsiMapEditor.World
                     if (ReferenceEquals(item.AssetPath, previous))
                         continue;
                     previous = item.AssetPath;
-                    if (!kindTiles.TryGetValue(item.AssetPath, out var standing))
-                    {
-                        mapOrder[item.AssetPath] = kindTiles.Count;
-                        kindTiles[item.AssetPath] = standing = new List<OmsiTileSummary>();
-                    }
-                    if (standing.Count == 0 || standing[standing.Count - 1] != tile)
-                        standing.Add(tile);
+                    RegisterAsset(item.AssetPath);
                 }
+                foreach (var attached in tile.AttachedObjects)
+                    RegisterAsset(attached.AssetPath);
+                foreach (var row in tile.SplineAttachments)
+                    RegisterAsset(row.AssetPath);
             }
-            requestedKinds.UnionWith(kindTiles.Keys);
-            StartStream(tiles, kindTiles, source, installationRootPath);
+            foreach (var pair in kindTiles)
+            {
+                var middles = new Vector2[pair.Value.Count];
+                for (var index = 0; index < middles.Length; index++)
+                {
+                    var tile = pair.Value[index];
+                    middles[index] = new Vector2((float)((tile.X + 0.5) * tileSize - originX), (float)((tile.Y + 0.5) * tileSize - originY));
+                }
+                allKindMiddles[pair.Key] = middles;
+            }
+            var waiting = new List<KeyValuePair<string, Vector2[]>>();
+            if (!LoadVisibleOnly)
+            {
+                foreach (var pair in allKindMiddles)
+                    waiting.Add(pair);
+                requestedKinds.UnionWith(allKindMiddles.Keys);
+            }
+            StartStream(tiles, waiting, source, installationRootPath);
         }
 
         /// <summary>
@@ -469,9 +543,17 @@ namespace OmsiMapEditor.World
             generation++;
             StopStream();
             loading = null;
+            loadingTotalKinds = 0;
+            loadingReadKinds = 0;
             pending = null;
             pendingKind = 0;
             summary = null;
+            loadedSource = null;
+            terrainsReady = false;
+            wasZoomedOutForObjects = false;
+            nextVisibleScan = 0f;
+            sharedTexturePaths.Clear();
+            allKindMiddles.Clear();
             requestedKinds.Clear();
             terrains.Clear();
             terrainVersions.Clear();
@@ -530,6 +612,13 @@ namespace OmsiMapEditor.World
                 if (stream != null)
                     ContinueStream();
 
+                var zoomedOut = IsZoomedOutForObjects;
+                if (wasZoomedOutForObjects && !zoomedOut)
+                    nextVisibleScan = 0f;
+                wasZoomedOutForObjects = zoomedOut;
+                if (LoadVisibleOnly && summary != null && terrainsReady && objectsVisible && !zoomedOut)
+                    QueueVisibleTileKinds();
+
                 LoadMissingPlacementKinds();
 
                 // A placement or row preview of a kind the map does not use yet; read like a newly placed kind.
@@ -538,11 +627,14 @@ namespace OmsiMapEditor.World
                 {
                     var missing = new List<string> { previewed };
                     var root = installationRoot;
+                    var maxTex = ObjectLoadingSettings.NormalizeMaxTextureSize(MaxTextureSize);
                     loadingGeneration = generation;
+                    loadingTotalKinds = 1;
+                    loadingReadKinds = 0;
                     loading = Task.Run(() =>
                     {
                         var data = new LoadData();
-                        ReadKinds(missing, root, data);
+                        ReadKinds(missing, root, data, maxTex, sharedTexturePaths, () => Interlocked.Increment(ref loadingReadKinds));
                         return data;
                     });
                 }
@@ -571,17 +663,20 @@ namespace OmsiMapEditor.World
                 return;
             using (PerformanceProfiler.Active.Scope(ProfilerScopeId.ObjectsLateUpdate))
             {
-                UpdateVisibility();
-                foreach (var kind in drawOrder)
+                if (!IsZoomedOutForObjects)
                 {
-                    if (kind.Mesh == null)
-                        continue;
-                    if (kind.Dirty)
-                        Gather(kind);
-                    if (kind.InstanceCount > 0 || IsActivelyPreviewed(kind.AssetPath))
-                        kind.LastUsedTime = Time.unscaledTime;
-                    if (kind.InstanceCount > 0)
-                        DrawKind(kind, kind.Instances, kind.CrossInstances, kind.InstanceCount);
+                    UpdateVisibility();
+                    foreach (var kind in drawOrder)
+                    {
+                        if (kind.Mesh == null)
+                            continue;
+                        if (kind.Dirty)
+                            Gather(kind);
+                        if (kind.InstanceCount > 0 || IsActivelyPreviewed(kind.AssetPath))
+                            kind.LastUsedTime = Time.unscaledTime;
+                        if (kind.InstanceCount > 0)
+                            DrawKind(kind, kind.Instances, kind.CrossInstances, kind.InstanceCount);
+                    }
                 }
 
                 if (previewAsset != null && previewPosition.HasValue && kinds.TryGetValue(previewAsset, out var preview) && preview.Mesh != null)
@@ -685,16 +780,64 @@ namespace OmsiMapEditor.World
         }
 
         private static void ReadKinds(List<string> assetPaths, string installationRoot, LoadData data,
-            int maximumTextureSize = MaximumTextureSize)
+            int maximumTextureSize = MaximumTextureSize, ConcurrentDictionary<string, string> sharedPaths = null, Action onKindRead = null)
         {
-            var catalog = new OmsiObjectModelCatalog(installationRoot);
-            foreach (var assetPath in assetPaths)
+            if (assetPaths.Count <= 1)
             {
-                var kind = ReadKind(catalog, assetPath, path => ReadTexture(installationRoot, path, data, maximumTextureSize));
-                if (kind != null)
-                    data.Kinds.Add(kind);
+                var catalog = new OmsiObjectModelCatalog(installationRoot, sharedPaths);
+                foreach (var assetPath in assetPaths)
+                {
+                    var kind = ReadKind(catalog, assetPath, path => ReadTexture(installationRoot, path, data, maximumTextureSize));
+                    if (kind != null)
+                        data.Kinds.Add(kind);
+                    onKindRead?.Invoke();
+                }
+                data.Problems.AddRange(catalog.Problems);
+                return;
             }
-            data.Problems.AddRange(catalog.Problems);
+
+            var sharedTextures = new ConcurrentDictionary<string, Lazy<TextureData>>(StringComparer.OrdinalIgnoreCase);
+            var localProblems = new ConcurrentBag<string>();
+            var kindsBag = new ConcurrentBag<KindData>();
+            var textureCache = sharedPaths ?? new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            Parallel.ForEach(
+                assetPaths,
+                new ParallelOptions { MaxDegreeOfParallelism = ReadWorkerCount() },
+                () => new OmsiObjectModelCatalog(installationRoot, textureCache),
+                (assetPath, _, catalog) =>
+                {
+                    var kind = ReadKind(catalog, assetPath, relativePath => sharedTextures.GetOrAdd(relativePath, key => new Lazy<TextureData>(() =>
+                    {
+                        var texture = ReadTextureFile(installationRoot, key, out var problem, maximumTextureSize);
+                        if (texture.Encoded != null)
+                        {
+                            texture.Prepared = ObjectTexturePreparation.TryDecode(texture.Encoded, maximumTextureSize);
+                            if (texture.Prepared != null)
+                                texture.Encoded = null;
+                        }
+                        if (problem != null)
+                            localProblems.Add(problem);
+                        return texture;
+                    })).Value);
+                    if (kind != null)
+                        kindsBag.Add(kind);
+                    onKindRead?.Invoke();
+                    return catalog;
+                },
+                catalog =>
+                {
+                    foreach (var problem in catalog.Problems)
+                        localProblems.Add(problem);
+                });
+
+            foreach (var kind in kindsBag)
+                data.Kinds.Add(kind);
+            foreach (var pair in sharedTextures)
+                if (pair.Value.IsValueCreated)
+                    data.Textures[pair.Key] = pair.Value.Value;
+            foreach (var problem in localProblems)
+                data.Problems.Add(problem);
         }
 
         /// <summary>A kind with its model and what its tree texture tells, or null without a model; its textures come from <paramref name="texture"/>.</summary>
@@ -1156,7 +1299,7 @@ namespace OmsiMapEditor.World
                     texture = new Texture2D(image.Width, image.Height, format, true);
                     texture.SetPixelData(image.Data, 0);
                     texture.Apply(true, false);
-                    if (image.Width % 4 == 0 && image.Height % 4 == 0)
+                    if (ShouldCompressTexture(texture))
                         CompressObjectTexture(texture);
                     texture.Apply(false, true);
                     data.Prepared = null;
@@ -1175,7 +1318,8 @@ namespace OmsiMapEditor.World
                         var targetWidth = sourceWidth;
                         var targetHeight = sourceHeight;
                         var shift = 0;
-                        while ((targetWidth > MaximumTextureSize || targetHeight > MaximumTextureSize) && targetWidth > 1 && targetHeight > 1)
+                        var maxEdge = ObjectLoadingSettings.NormalizeMaxTextureSize(MaxTextureSize);
+                        while ((targetWidth > maxEdge || targetHeight > maxEdge) && targetWidth > 1 && targetHeight > 1)
                         {
                             targetWidth >>= 1;
                             targetHeight >>= 1;
@@ -1227,7 +1371,7 @@ namespace OmsiMapEditor.World
                             texture.SetPixels32(flipped);
                         }
                         texture.Apply(true, false);
-                        if (texture.width % 4 == 0 && texture.height % 4 == 0)
+                        if (ShouldCompressTexture(texture))
                             CompressObjectTexture(texture);
                         texture.Apply(false, true);
                     }
@@ -1450,17 +1594,28 @@ namespace OmsiMapEditor.World
         }
 
         /// <summary>Pixel channels are prepared by the reader; Unity only uploads and compresses them.</summary>
-        private static Texture2D UploadImage(TextureData data)
+        private Texture2D UploadImage(TextureData data)
         {
             var image = data.Image;
             var texture = new Texture2D(image.Width, image.Height,
                 data.UploadChannels == 3 ? TextureFormat.RGB24 : TextureFormat.RGBA32, true);
             texture.SetPixelData(data.UploadPixels, 0);
             texture.Apply(true, false);
-            if (image.Width % 4 == 0 && image.Height % 4 == 0)
+            if (ShouldCompressTexture(texture))
                 CompressObjectTexture(texture);
             texture.Apply(false, true);
             return texture;
+        }
+
+        private bool ShouldCompressTexture(Texture2D texture)
+        {
+            if (texture == null || texture.width % 4 != 0 || texture.height % 4 != 0)
+                return false;
+            // Small textures are cheap in VRAM and costly to CPU-compress synchronously on the main thread.
+            if (texture.width <= 256 && texture.height <= 256)
+                return false;
+            // Skip main-thread DXT compression while VRAM usage is comfortably below half the budget.
+            return totalTextureBytes >= MaximumObjectTextureBytes / 2;
         }
 
         private static void CompressObjectTexture(Texture2D texture)

@@ -360,11 +360,63 @@ namespace OmsiMapEditor.World
         /// </summary>
         public bool IsLoading => loading != null || pending != null || maskTask != null || decodedMasks.Count > 0 || MasksWanted() || holeRefreshTask != null || splineRefreshTask != null || terrainRefreshTask != null || terrainUploads.Count > 0 || holeUploads.Count > 0 || splineUploads != null || maskProbeTask != null || pendingWaterTile < pendingWaterTiles.Count || waterRetirements.Count > 0 || HasPendingContourSurfaces;
 
+        private sealed class GroundReadProgress
+        {
+            public int CompletedTiles;
+            public int TotalTiles;
+            public int CompletedTextures;
+            public int TotalTextures;
+        }
+
+        private GroundReadProgress readProgress;
+
         /// <summary>True while the files of a map are read in the background.</summary>
         public bool IsReading => loading != null;
 
         /// <summary>True while the tiles read are being built, a few each frame.</summary>
         public bool IsBuilding => pending != null;
+
+        /// <summary>Returns live progress of ground terrain, texture, and tile-mask loading for UI indicators.</summary>
+        public AssetLoadingProgress GetLoadingProgress()
+        {
+            var progress = readProgress;
+            if (loading != null && progress != null)
+            {
+                var totalTiles = System.Threading.Volatile.Read(ref progress.TotalTiles);
+                var doneTiles = System.Threading.Volatile.Read(ref progress.CompletedTiles);
+                var totalTextures = System.Threading.Volatile.Read(ref progress.TotalTextures);
+                var doneTextures = System.Threading.Volatile.Read(ref progress.CompletedTextures);
+                return new AssetLoadingProgress
+                {
+                    Active = true,
+                    Completed = doneTiles,
+                    Total = totalTiles,
+                    SecondaryCompleted = doneTextures,
+                    SecondaryTotal = totalTextures,
+                    Indeterminate = totalTiles == 0 && totalTextures == 0
+                };
+            }
+            if (pending != null)
+            {
+                return new AssetLoadingProgress
+                {
+                    Active = true,
+                    Completed = pendingTile,
+                    Total = pending.Tiles.Count,
+                    SecondaryCompleted = pendingLayer,
+                    SecondaryTotal = pending.Layers.Count
+                };
+            }
+            if (maskTask != null || decodedMasks.Count > 0)
+            {
+                return new AssetLoadingProgress
+                {
+                    Active = true,
+                    Indeterminate = true
+                };
+            }
+            return new AssetLoadingProgress { Active = false };
+        }
 
         /// <summary>The camera looking down on the map view; other renderers draw into it too.</summary>
         public Camera ViewCamera => groundCamera;
@@ -433,7 +485,9 @@ namespace OmsiMapEditor.World
             var placements = Placements(summary);
             loadingGeneration = generation;
             var size = tileSize;
-            loading = Task.Run(() => Read(tiles, placements, source, globalConfigRelativePath, installationRoot, size, profiles));
+            var progress = new GroundReadProgress { TotalTiles = tiles.Count };
+            readProgress = progress;
+            loading = Task.Run(() => Read(tiles, placements, source, globalConfigRelativePath, installationRoot, size, profiles, progress));
         }
 
         private static List<OmsiHolePlacement> Placements(OmsiMapSummary summary)
@@ -1831,11 +1885,14 @@ namespace OmsiMapEditor.World
 
         private static GroundData Read(List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>> tiles, List<OmsiHolePlacement> placements,
             IOmsiFileSource source, string globalConfigRelativePath, string installationRoot, double tileSize,
-            OmsiSplineProfileCatalog profiles)
+            OmsiSplineProfileCatalog profiles, GroundReadProgress progress = null)
         {
             var data = new GroundData();
             var images = new Dictionary<string, PreparedGroundImage>(StringComparer.OrdinalIgnoreCase);
-            foreach (var definition in OmsiGroundTextures.Read(source, globalConfigRelativePath))
+            var definitions = OmsiGroundTextures.Read(source, globalConfigRelativePath);
+            if (progress != null)
+                System.Threading.Volatile.Write(ref progress.TotalTextures, definitions.Count);
+            foreach (var definition in definitions)
             {
                 data.Layers.Add(new LayerData
                 {
@@ -1843,6 +1900,8 @@ namespace OmsiMapEditor.World
                     Texture = ReadInstallationImage(installationRoot, definition.TexturePath, images, data.Problems),
                     Detail = ReadInstallationImage(installationRoot, definition.DetailTexturePath, images, data.Problems)
                 });
+                if (progress != null)
+                    System.Threading.Interlocked.Increment(ref progress.CompletedTextures);
             }
 
             profiles = profiles ?? new OmsiSplineProfileCatalog(installationRoot);
@@ -1850,7 +1909,11 @@ namespace OmsiMapEditor.World
             {
                 var tile = pair.Key;
                 if (!tile.IsAvailable)
+                {
+                    if (progress != null)
+                        System.Threading.Interlocked.Increment(ref progress.CompletedTiles);
                     continue;
+                }
                 var tileData = new TileData { X = tile.X, Y = tile.Y };
                 var terrainPath = OmsiRelativePath.Normalize(tile.FileName) + ".terrain";
                 try
@@ -1877,6 +1940,8 @@ namespace OmsiMapEditor.World
                 }
                 AddSplines(tileData, pair.Value, profiles, installationRoot, data);
                 data.Tiles.Add(tileData);
+                if (progress != null)
+                    System.Threading.Interlocked.Increment(ref progress.CompletedTiles);
             }
             AddTerrainHoles(data, tiles, placements, profiles, installationRoot, tileSize);
             data.Problems.AddRange(profiles.SnapshotProblems());

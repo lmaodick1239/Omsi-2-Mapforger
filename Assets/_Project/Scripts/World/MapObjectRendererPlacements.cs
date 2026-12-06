@@ -241,6 +241,7 @@ namespace OmsiMapEditor.World
             public double OriginX;
             public double OriginY;
             public TileVisibilityWindow Window;
+            public bool LoadVisibleOnly;
             public Dictionary<object, object> Identity = new Dictionary<object, object>();
             public Dictionary<string, KindData> Kinds = new Dictionary<string, KindData>(StringComparer.OrdinalIgnoreCase);
             public HashSet<string> Requested;
@@ -270,6 +271,7 @@ namespace OmsiMapEditor.World
             var input = new PlacementBuildInput
             {
                 Map = SnapshotRecord(summary), TileSize = tileSize, OriginX = originX, OriginY = originY, Window = visibilityWindow,
+                LoadVisibleOnly = LoadVisibleOnly,
                 Requested = new HashSet<string>(requestedKinds, StringComparer.OrdinalIgnoreCase),
                 Added = new HashSet<string>(addedKinds, StringComparer.OrdinalIgnoreCase), Ground = new HashSet<long>(changedGround),
                 CheckRecords = recordsDirty || rowsByTile == null, RowKinds = new HashSet<string>(rowKinds, StringComparer.OrdinalIgnoreCase)
@@ -472,7 +474,7 @@ namespace OmsiMapEditor.World
 
         private void LoadMissingPlacementKinds()
         {
-            if (loading != null || pending != null || missingPlacementKinds.Count == 0 || summary == null)
+            if (loading != null || pending != null || missingPlacementKinds.Count == 0 || summary == null || !objectsVisible || IsZoomedOutForObjects)
                 return;
             // A preview or the streaming loader may have requested a kind after the placement snapshot.
             missingPlacementKinds.ExceptWith(requestedKinds);
@@ -482,11 +484,14 @@ namespace OmsiMapEditor.World
             missingPlacementKinds.Clear();
             requestedKinds.UnionWith(missing);
             var root = installationRoot;
+            var maxTex = ObjectLoadingSettings.NormalizeMaxTextureSize(MaxTextureSize);
             loadingGeneration = generation;
+            loadingTotalKinds = missing.Count;
+            loadingReadKinds = 0;
             loading = Task.Run(() =>
             {
                 var data = new LoadData();
-                ReadKinds(missing, root, data);
+                ReadKinds(missing, root, data, maxTex, sharedTexturePaths, () => Interlocked.Increment(ref loadingReadKinds));
                 return data;
             });
         }
@@ -698,10 +703,10 @@ namespace OmsiMapEditor.World
             public void BuildRows(TilePlacements placements, List<KeyValuePair<string, OmsiPlacedAttachment>> rows)
             {
                 segmentOf.Clear();
-                var inWindow = visibilityWindow.ContainsTile(placements.Tile.X, placements.Tile.Y);
+                var requestMissing = !input.LoadVisibleOnly && visibilityWindow.ContainsTile(placements.Tile.X, placements.Tile.Y);
                 foreach (var row in rows)
                 {
-                    var kind = KindOf(row.Key, placements.MissingKinds, inWindow);
+                    var kind = KindOf(row.Key, placements.MissingKinds, requestMissing);
                     if (kind == null || !kind.ModelReady)
                         continue;
                     var placed = row.Value;
@@ -777,10 +782,10 @@ namespace OmsiMapEditor.World
                 placements.Stale = false;
                 segmentOf.Clear();
                 framesById.Clear();
-                var inWindow = visibilityWindow.ContainsTile(tile.X, tile.Y);
+                var requestMissing = !input.LoadVisibleOnly && visibilityWindow.ContainsTile(tile.X, tile.Y);
                 foreach (var item in tile.Objects)
                 {
-                    var kind = KindOf(item.AssetPath, placements.MissingKinds, inWindow);
+                    var kind = KindOf(item.AssetPath, placements.MissingKinds, requestMissing);
                     if (kind == null || !kind.ModelReady)
                         continue;
                     var frame = PlacementFrame(kind.Model, tile, item.LocalX, item.LocalY, item.Height, item.HeadingDegrees,
@@ -800,7 +805,7 @@ namespace OmsiMapEditor.World
                 if (firsts != null)
                     foreach (var first in firsts)
                     {
-                        var rowKind = KindOf(first.Value.Key, placements.MissingKinds, inWindow);
+                        var rowKind = KindOf(first.Value.Key, placements.MissingKinds, requestMissing);
                         if (rowKind == null || !rowKind.ModelReady)
                             continue;
                         var placed = first.Value.Value;
@@ -814,7 +819,7 @@ namespace OmsiMapEditor.World
                 // attached parent is placed before its children.
                 foreach (var attached in tile.AttachedObjects)
                 {
-                    var kind = KindOf(attached.AssetPath, placements.MissingKinds, inWindow);
+                    var kind = KindOf(attached.AssetPath, placements.MissingKinds, requestMissing);
                     if (!framesById.TryGetValue(attached.ParentId, out var parent) || attached.AttachPointIndex < 0 ||
                         attached.AttachPointIndex >= parent.Value.AttachPoints.Count || kind == null || !kind.ModelReady)
                         continue;
