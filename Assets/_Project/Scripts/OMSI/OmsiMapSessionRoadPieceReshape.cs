@@ -49,11 +49,13 @@ namespace OmsiMapEditor.OMSI
     public sealed partial class OmsiMapSession
     {
         /// <summary>
-        /// Puts a reshaped road piece in place (ADR 106, G1: a new angle of its mouth, <see cref="OmsiRoadPieceReshape.Plan"/>) as one undo
-        /// step: writes the piece's new object file, gives the placed object that file with its rules, tracks and station links renumbered as
-        /// <see cref="RebuildRoadPiece"/> does, and leads the side road on the old port to the new one as the arm handles of a star junction do
-        /// (<see cref="RebuildJunction"/>): it is cut far enough beyond the new port, the part before the cut goes, and a short piece of its
-        /// profile closes the gap without a kink. The object stays where it stands. Every check runs before anything is written; when one
+        /// Puts a reshaped road piece in place (ADR 106, G1: a new angle of its mouth; G2: a new station, <see cref="OmsiRoadPieceReshape.Plan"/>)
+        /// as one undo step: writes the piece's new object file, gives the placed object that file with its rules, tracks and station links
+        /// renumbered as <see cref="RebuildRoadPiece"/> does, and leads the side road on the old port to the new one as the arm handles of a star
+        /// junction do (<see cref="RebuildJunction"/>): it is cut far enough beyond the new port, the part before the cut goes, and a short piece
+        /// of its profile closes the gap without a kink. A new angle leaves the object where it stands; a new station moves and turns it along
+        /// the main road in the same object step (<see cref="OmsiRoadPieceReshapePlan.ObjectMoves"/>, entry points on it following), in its tile.
+        /// The terrain is fitted afterwards as for any changed junction (<see cref="RefitTerrainAtJunctions"/>). Every check runs before anything is written; when one
         /// fails, nothing changes and <see cref="OmsiRoadPieceReshapeResult.Problem"/>, <see cref="OmsiRoadPieceReshapeResult.Blockers"/> or
         /// <see cref="OmsiRoadPieceReshapeResult.References"/> says why. When a step fails while writing, the steps before it are taken back,
         /// the folder written for the piece is removed, and the failure is thrown.
@@ -135,7 +137,10 @@ namespace OmsiMapEditor.OMSI
             try
             {
                 // On failure this removes the folder it wrote itself; nothing else is changed by then.
-                var change = ApplyPieceRebuild(installation, projectName, tile, piece, plan.Model, check, out var written);
+                var pose = plan.ObjectMoves
+                    ? new[] { plan.LocalX, plan.LocalY, plan.Height, plan.HeadingDegrees, plan.PitchDegrees, plan.BankDegrees }
+                    : null;
+                var change = ApplyPieceRebuild(installation, projectName, tile, piece, plan.Model, check, out var written, pose);
                 assetPath = written.AssetPath;
                 steps.Add(change);
                 ReshapeStepWritten?.Invoke(steps);

@@ -183,6 +183,14 @@ namespace OmsiMapEditor.OMSI
         /// <summary>How many attached objects a deletion took off with the object.</summary>
         public int RemovedAttachedObjectCount => RemovedAttachedObjects.Count;
 
+        /// <summary>
+        /// Tile-local east, north, height, heading, pitch and bank before and after a replacement that also moved the object, such as a road
+        /// piece whose mouth moved along it (ADR 106, G2); null for other changes and for replacements that keep the object's place.
+        /// </summary>
+        internal double[] PoseBefore { get; set; }
+
+        internal double[] PoseAfter { get; set; }
+
         /// <summary>The object file before and after a replacement; null for other changes.</summary>
         public string AssetBefore { get; internal set; }
 
@@ -907,9 +915,11 @@ namespace OmsiMapEditor.OMSI
             else if (change.Kind == OmsiObjectChangeKind.Replacement)
             {
                 change.Record.AssetPath = change.AssetBefore;
-                // A road piece made again also renumbers the rules of its paths (ADR 106, M1 step 7).
+                // A road piece made again also renumbers the rules of its paths (ADR 106, M1 step 7), and moves when its mouth moved (G2).
                 if (change.RulesBefore != null)
                     SetRules(change.Record, change.RulesBefore);
+                if (change.PoseBefore != null)
+                    SetPose(change.Record, change.PoseBefore);
             }
             else if (change.Kind == OmsiObjectChangeKind.Rules)
             {
@@ -945,6 +955,8 @@ namespace OmsiMapEditor.OMSI
                 change.Record.AssetPath = change.AssetAfter;
                 if (change.RulesAfter != null)
                     SetRules(change.Record, change.RulesAfter);
+                if (change.PoseAfter != null)
+                    SetPose(change.Record, change.PoseAfter);
             }
             else if (change.Kind == OmsiObjectChangeKind.Rules)
             {
@@ -959,6 +971,17 @@ namespace OmsiMapEditor.OMSI
                 ApplyElementChange(change, true);
             else
                 MoveInSummary(change, true);
+        }
+
+        /// <summary>Gives a record a place and orientation: tile-local east, north, height, heading, pitch and bank.</summary>
+        private static void SetPose(OmsiObjectRecord record, double[] pose)
+        {
+            record.LocalX = pose[0];
+            record.LocalY = pose[1];
+            record.Height = pose[2];
+            record.HeadingDegrees = pose[3];
+            record.PitchDegrees = pose[4];
+            record.BankDegrees = pose[5];
         }
 
         private static void AddFile(OmsiObjectChange change, string relativePath, byte[] before, byte[] after)

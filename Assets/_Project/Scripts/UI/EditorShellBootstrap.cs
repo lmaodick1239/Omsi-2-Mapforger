@@ -3206,9 +3206,11 @@ namespace OmsiMapEditor.UI
             var item = selection.Count == 1 ? selection[0] : null;
             if (CanEdit && item?.Tile != null && IsRoadPiece(item.Record))
             {
-                // A road piece has one handle, on its arm: it turns the angle of the mouth (EditorShellRoadPieceAngle.cs).
+                // A road piece has two handles: a round one on its arm turns the angle of the mouth (EditorShellRoadPieceAngle.cs), a diamond at the
+                // mouth slides it along the main road (EditorShellRoadPieceStation.cs).
                 var pieceHandle = PieceAngleHandle(item);
-                mapCanvas.SetArmHandles(pieceHandle.HasValue ? new[] { pieceHandle.Value } : null);
+                var stationHandle = pieceHandle.HasValue ? PieceStationHandle(item) : null;
+                mapCanvas.SetArmHandles(stationHandle.HasValue ? new[] { pieceHandle.Value, stationHandle.Value } : null, 1);
                 return;
             }
             if (!CanEdit || item?.Tile == null || MadeJunction(item.Record.AssetPath) == null)
@@ -3233,7 +3235,7 @@ namespace OmsiMapEditor.UI
         private void StartArmTurn(int arm)
         {
             armRebuild = null;
-            if (StartPieceAngleDrag())
+            if (StartPieceHandleDrag(arm))
                 return;
             draggedArm = arm;
             var item = selection.Count == 1 ? selection[0] : null;
@@ -3263,6 +3265,11 @@ namespace OmsiMapEditor.UI
             if (pieceAngleDrag != null)
             {
                 PreviewPieceAngle(x, y, commit, alt);
+                return;
+            }
+            if (pieceStationDrag != null)
+            {
+                PreviewPieceStation(x, y, commit, alt);
                 return;
             }
             if (armRebuild == null || currentSummary == null || mapCanvas == null)
@@ -7376,6 +7383,8 @@ namespace OmsiMapEditor.UI
             from.RemoveAt(from.Count - 1);
             historyVersion++;
             ForgetPiecePlans();
+            // A handle drag of a road piece plans on the old state: undo and redo end it first.
+            mapCanvas?.CancelArmDrag();
             if (step.TileChange != null)
             {
                 StepTile(step, from, to, undo);

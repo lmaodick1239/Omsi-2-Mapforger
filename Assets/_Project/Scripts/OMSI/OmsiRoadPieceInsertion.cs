@@ -76,14 +76,24 @@ namespace OmsiMapEditor.OMSI
 
     /// <summary>
     /// Plans a road piece with one mouth where a new road ends on an existing one (ADR 106, M1 step 7): the mouth on the side and at the
-    /// angle the new road comes from, the corners as the layout makes them, the piece reaching 2 m past either corner (more when the layout
-    /// needs it) and the height check for T junctions. The piece lies within one spline of the main road or, when that is too short, reaches
+    /// angle the new road comes from, the corners as the layout makes them, the piece reaching up to 8 m past either corner where the road
+    /// has room (<see cref="ReserveMeters"/>, at least 2 m; more when the layout needs it) and the height check for T junctions. The piece lies within one spline of the main road or, when that is too short, reaches
     /// across joints into the splines that run on seamlessly from it (M1.8b, <see cref="SeamlessRun"/>). Nothing is written here.
     /// </summary>
     public static class OmsiRoadPieceInsertion
     {
-        /// <summary>The piece reaches this far past the corners along the main road.</summary>
+        /// <summary>
+        /// The piece reaches at least this far past the corners along the main road: where the road has no room for more
+        /// (<see cref="ReserveMeters"/>), and in the margins tried when a piece does not build.
+        /// </summary>
         public const double CornerMarginMeters = 2.0;
+
+        /// <summary>
+        /// The piece reaches up to this far past the corners on either side where the road has room for it (ADR 106, G2, owner's decision 1b
+        /// of 21 December 2026), so the mouth can be moved along the piece afterwards and its angle changed further, both within the piece's
+        /// length. Pieces placed before keep their length.
+        /// </summary>
+        public const double ReserveMeters = 8.0;
 
         /// <summary>How far around the mouth the main spline is laid out first, to find where the corners reach.</summary>
         private const double SurveyReachMeters = 80.0;
@@ -95,7 +105,8 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>
         /// The longest piece the road tool splits a new road into while "Junction piece" is on (ADR 106, M1.8b). A T piece needs about 35 m of
-        /// road (corners plus 2 m on either side, more on sharp angles or wide side roads); with 60 m most mouths fall inside one spline, and
+        /// road (corners plus 2 m on either side, more on sharp angles or wide side roads; with the reserve of up to 8 m a side, which it takes
+        /// only where its spline has room, about 47 m); with 60 m most mouths fall inside one spline, and
         /// where they do not, the piece reaches across the joint into the next spline, which a road built in one go joins seamlessly. Longer
         /// splines would follow the terrain more coarsely in the terrain height modes.
         /// </summary>
@@ -247,10 +258,17 @@ namespace OmsiMapEditor.OMSI
             OmsiRoadPieceModel model = null;
             double cutStart = 0.0, cutEnd = 0.0;
             var errors = new List<string>();
+            // First with the reserve on either side (ADR 106, G2), then, should that piece not build, as before: the same margin on both
+            // sides, growing. So a piece is inserted wherever it was before the reserve came.
+            var attempts = new List<double[]>();
+            if (Reserve(first, last, length, joints, out var reserveBefore, out var reserveAfter))
+                attempts.Add(new[] { reserveBefore, reserveAfter });
             foreach (var margin in Margins)
+                attempts.Add(new[] { margin, margin });
+            foreach (var attempt in attempts)
             {
-                cutStart = first - margin;
-                cutEnd = last + margin;
+                cutStart = first - attempt[0];
+                cutEnd = last + attempt[1];
                 if (cutStart < -1e-9 || cutEnd > length + 1e-9)
                 {
                     plan.SplineTooShort = true;
@@ -319,6 +337,50 @@ namespace OmsiMapEditor.OMSI
             else if (plan.HeightVerdict == OmsiJunctionHeightVerdict.JoinsWithWarning)
                 plan.Warnings.Add("Height difference " + apart + ": the side road is led onto the main road.");
             return plan;
+        }
+
+        /// <summary>
+        /// The reserve past the corners on either side (ADR 106, G2): up to <see cref="ReserveMeters"/> each, so the mouth can be moved along
+        /// the piece later, but only as far as the road has room. The piece with the reserve reaches into no spline that the piece with
+        /// <see cref="CornerMarginMeters"/> does not reach into: the room ends at the first joint (or end of the road) beyond that piece's
+        /// cut, so a longer piece never cuts a spline more, and nothing that names another spline can stop it. Each side on its own; at least
+        /// <see cref="CornerMarginMeters"/>. False when the reserve is no more than that margin on both sides, or the road is too short for
+        /// even the margin (the margins decide then, as before).
+        /// </summary>
+        /// <param name="first">Where the first corner leaves the main carriageway, in metres along the spline.</param>
+        /// <param name="last">Where the last corner leaves it.</param>
+        private static bool Reserve(double first, double last, double length, IReadOnlyList<double> joints, out double before, out double after)
+        {
+            before = after = CornerMarginMeters;
+            var start = first - CornerMarginMeters;
+            var end = last + CornerMarginMeters;
+            if (start < -1e-9 || end > length + 1e-9)
+                return false;
+            // The cuts of the piece with the margin, as the margins place them, cuts near an end or joint falling on it.
+            if (start < OmsiRoadPlanner.MinimumLength)
+                start = 0.0;
+            if (end > length - OmsiRoadPlanner.MinimumLength)
+                end = length;
+            foreach (var joint in joints)
+            {
+                if (Math.Abs(start - joint) < OmsiRoadPlanner.MinimumLength)
+                    start = joint;
+                if (Math.Abs(end - joint) < OmsiRoadPlanner.MinimumLength)
+                    end = joint;
+            }
+            // The room: back to the start of the spline that cut lies in, on to the end of the one the other cut lies in.
+            var roomStart = 0.0;
+            var roomEnd = length;
+            foreach (var joint in joints)
+            {
+                if (joint <= start + 1e-9)
+                    roomStart = Math.Max(roomStart, joint);
+                if (joint >= end - 1e-9)
+                    roomEnd = Math.Min(roomEnd, joint);
+            }
+            before = Math.Max(CornerMarginMeters, Math.Min(ReserveMeters, first - roomStart));
+            after = Math.Max(CornerMarginMeters, Math.Min(ReserveMeters, roomEnd - last));
+            return before > CornerMarginMeters + 1e-9 || after > CornerMarginMeters + 1e-9;
         }
 
         /// <summary>A piece's definition for the part of a spline from <paramref name="from"/> to <paramref name="to"/>, as the spline draws it there.</summary>

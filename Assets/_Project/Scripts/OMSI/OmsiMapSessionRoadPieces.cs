@@ -630,8 +630,12 @@ namespace OmsiMapEditor.OMSI
         /// Writes the piece made again to a new folder and gives the placed object that file, its renumbered rules and the renumbered timetables,
         /// as one step written to the workspace. When the workspace cannot be written, the new folder is removed again and the failure thrown.
         /// </summary>
+        /// <param name="pose">
+        /// A new place for the object in its tile in the same step (ADR 106, G2: tile-local east, north, height, heading, pitch, bank), entry
+        /// points on it following; null keeps it where it stands.
+        /// </param>
         private OmsiObjectChange ApplyPieceRebuild(string installation, string projectName, OmsiTileSummary tile, OmsiObjectRecord piece, OmsiRoadPieceModel model,
-            PieceRebuildCheck check, out OmsiGeneratedObjectWrite written)
+            PieceRebuildCheck check, out OmsiGeneratedObjectWrite written, double[] pose = null)
         {
             // The textures the piece's former folder holds unchanged are linked, not copied (ADR 106, 15 December 2026).
             written = OmsiGeneratedObjectStore.WriteObject(installation, projectName, "Road piece " + Int(piece.Id), model.Generated, piece.AssetPath);
@@ -640,7 +644,7 @@ namespace OmsiMapEditor.OMSI
             try
             {
                 change = ReplacePieceFiles(tile, piece, assetPath, check.Rules.Bytes ?? check.TileBefore, check.TileBefore, check.TilePath, model.Paths.Mapping,
-                    check.Timetables);
+                    check.Timetables, pose);
             }
             catch (Exception failure)
             {
@@ -660,16 +664,22 @@ namespace OmsiMapEditor.OMSI
             }
             piece.AssetPath = assetPath;
             SetRules(piece, change.RulesAfter);
+            if (change.PoseAfter != null)
+                SetPose(piece, change.PoseAfter);
             return change;
         }
 
-        /// <summary>Gives the piece its new object file in the tile and the remapped timetables, as one step written to the workspace.</summary>
+        /// <summary>
+        /// Gives the piece its new object file in the tile and the remapped timetables, and a new place when <paramref name="pose"/> is given
+        /// (with the entry points on it following in global.cfg, as a move by values does), as one step written to the workspace.
+        /// </summary>
         private OmsiObjectChange ReplacePieceFiles(OmsiTileSummary tile, OmsiObjectRecord piece, string assetPath, byte[] tileBytes, byte[] tileBefore, string tilePath,
-            OmsiPathKeyMapping mapping, List<KeyValuePair<string, OmsiPathRemapResult>> timetables)
+            OmsiPathKeyMapping mapping, List<KeyValuePair<string, OmsiPathRemapResult>> timetables, double[] pose)
         {
             var workspace = RequireWorkspace();
             var after = OmsiRecordFile.Parse(tileBytes, OmsiTileRecordLayouts.Instance);
-            FindObject(after, piece.Id, tile.FileName).AssetPath = assetPath;
+            var view = FindObject(after, piece.Id, tile.FileName);
+            view.AssetPath = assetPath;
             var listIndex = tile.Objects.IndexOf(piece);
             var change = new OmsiObjectChange(OmsiObjectChangeKind.Replacement, tile, piece, listIndex < 0 ? tile.Objects.Count : listIndex)
             {
@@ -681,9 +691,32 @@ namespace OmsiMapEditor.OMSI
                 if (index >= 0)
                     change.RulesAfter.Add(new OmsiPathRule(index, rule.Name, rule.Value, rule.Extra) { Kills = rule.Kills });
             }
+            byte[] configBefore = null;
+            OmsiRecordFile config = null;
+            if (pose != null)
+            {
+                double oldX = view.X, oldY = view.Y, oldZ = view.Z, oldHeading = view.HeadingDegrees;
+                view.X = pose[0];
+                view.Y = pose[1];
+                view.Z = pose[2];
+                view.HeadingDegrees = pose[3];
+                view.PitchDegrees = pose[4];
+                view.BankDegrees = pose[5];
+                change.PoseBefore = new[] { piece.LocalX, piece.LocalY, piece.Height, piece.HeadingDegrees, piece.PitchDegrees, piece.BankDegrees };
+                change.PoseAfter = new[] { AsWritten(pose[0]), AsWritten(pose[1]), AsWritten(pose[2]), AsWritten(pose[3]), AsWritten(pose[4]), AsWritten(pose[5]) };
+                // Entry points on the object follow it, as when it is moved by values (UpdateObjects).
+                configBefore = workspace.ReadAllBytes(GlobalConfigFileName);
+                config = OmsiRecordFile.Parse(configBefore, OmsiGlobalConfigLayouts.Instance);
+                var followed = config.Records.Exists(record => string.Equals(record.Name, "entrypoints", StringComparison.OrdinalIgnoreCase)) &&
+                               OmsiTileEditing.FollowEntryPoints(after, view, TileIndexOf(config, tilePath), config, oldX, oldY, oldZ, oldHeading) > 0;
+                if (!followed)
+                    config = null;
+            }
             AddFile(change, tilePath, tileBefore, after.ToBytes());
             foreach (var pair in timetables)
                 AddFile(change, pair.Key, workspace.ReadAllBytes(pair.Key), pair.Value.Bytes);
+            if (config != null)
+                AddFile(change, GlobalConfigFileName, configBefore, config.ToBytes());
             WriteFiles(change, false);
             return change;
         }

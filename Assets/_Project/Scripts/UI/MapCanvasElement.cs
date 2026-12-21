@@ -328,6 +328,7 @@ namespace OmsiMapEditor.UI
 
         /// <summary>World positions of the arm handles of the selected junction, or none.</summary>
         private readonly List<OmsiMapPoint> armHandles = new List<OmsiMapPoint>();
+        private int armDiamondsFrom = int.MaxValue;
 
         /// <summary>Free spline ends are drawn while building roads from this scale on.</summary>
         private const float FreeEndMetersPerPixel = 2f;
@@ -656,6 +657,15 @@ namespace OmsiMapEditor.UI
 
         /// <summary>Dragging an arm handle was cancelled; nothing changes.</summary>
         public event Action ArmDragCancelled;
+
+        /// <summary>True while an arm handle is held by the pointer (not for drags started without one, e.g. by a command-line argument); set before <see cref="ArmDragStarted"/>.</summary>
+        public bool ArmGrabbed { get; private set; }
+
+        /// <summary>Where the pointer pressed the arm handle, in world east and north; valid while <see cref="ArmGrabbed"/> and at <see cref="ArmDropped"/>.</summary>
+        public (double X, double Y) ArmGrabPoint { get; private set; }
+
+        /// <summary>True once the pointer has left the press point by the drag threshold since the arm handle was grabbed; a release before that is a click.</summary>
+        public bool ArmDragMoved { get; private set; }
 
         /// <summary>The selection was moved, or its object rotated, by dragging and the pointer was released.</summary>
         public event Action<List<MapObjectEdit>> ObjectsEdited;
@@ -1192,9 +1202,12 @@ namespace OmsiMapEditor.UI
         /// Shows a round handle on each arm of a junction the editor made, at world positions; dragging one turns that
         /// arm. Null or empty hides them.
         /// </summary>
-        public void SetArmHandles(IEnumerable<OmsiMapPoint> points)
+        /// <param name="points">The handles' world positions; their index is what <see cref="ArmDragStarted"/> reports.</param>
+        /// <param name="diamondsFrom">The handles from this index on are drawn as diamonds (a handle that slides instead of turns); the others are round.</param>
+        public void SetArmHandles(IEnumerable<OmsiMapPoint> points, int diamondsFrom = int.MaxValue)
         {
             armHandles.Clear();
+            armDiamondsFrom = diamondsFrom;
             if (points != null)
                 armHandles.AddRange(points);
             MarkDirtyRepaint();
@@ -2102,27 +2115,47 @@ namespace OmsiMapEditor.UI
         {
             if (!ArmHandlesShown || dragMode == DragMode.JunctionArm || IsDraggingObject())
                 return;
-            foreach (var point in armHandles)
+            for (var index = 0; index < armHandles.Count; index++)
             {
                 painter.fillColor = handleFillColor;
                 painter.strokeColor = selectedObjectColor;
                 painter.lineWidth = 2f;
                 painter.BeginPath();
-                AddCircle(painter, MapToScreen(WorldToMap(point)), HandleRadius);
+                var centre = MapToScreen(WorldToMap(armHandles[index]));
+                if (index >= armDiamondsFrom)
+                {
+                    // A diamond reaches further than a circle of the same radius: a little smaller, so both read as the same size.
+                    var reach = HandleRadius * 1.15f;
+                    painter.MoveTo(new Vector2(centre.x, centre.y - reach));
+                    painter.LineTo(new Vector2(centre.x + reach, centre.y));
+                    painter.LineTo(new Vector2(centre.x, centre.y + reach));
+                    painter.LineTo(new Vector2(centre.x - reach, centre.y));
+                    painter.ClosePath();
+                }
+                else
+                    AddCircle(painter, centre, HandleRadius);
                 painter.Fill();
                 painter.Stroke();
             }
         }
 
-        /// <summary>The arm handle under a screen position, by its place, or -1.</summary>
+        /// <summary>The arm handle nearest to a screen position within reach, by its place, or -1 (two handles close together: the nearer one).</summary>
         private int ArmHandleAt(Vector2 screen)
         {
             if (!ArmHandlesShown)
                 return -1;
+            var found = -1;
+            var best = HandleRadius + 3f;
             for (var index = 0; index < armHandles.Count; index++)
-                if (Vector2.Distance(screen, MapToScreen(WorldToMap(armHandles[index]))) <= HandleRadius + 3f)
-                    return index;
-            return -1;
+            {
+                var distance = Vector2.Distance(screen, MapToScreen(WorldToMap(armHandles[index])));
+                if (distance <= best)
+                {
+                    best = distance;
+                    found = index;
+                }
+            }
+            return found;
         }
 
         /// <summary>
@@ -3053,6 +3086,14 @@ namespace OmsiMapEditor.UI
 
         private void OnPointerDown(PointerDownEvent evt)
         {
+            if (dragMode == DragMode.JunctionArm && evt.button == 1)
+            {
+                // A right click during a handle drag cancels it like Esc; no context menu follows (no right-click candidate is noted).
+                CancelDrag();
+                evt.StopPropagation();
+                return;
+            }
+
             if (summary == null || !hasView || dragMode != DragMode.None)
                 return;
 
@@ -3140,6 +3181,10 @@ namespace OmsiMapEditor.UI
             if (armHandle >= 0)
             {
                 BeginDrag(DragMode.JunctionArm, evt.pointerId, position);
+                var grabbed = ScreenToMap(position);
+                ArmGrabPoint = (grabbed.x + originX, grabbed.y + originY);
+                ArmGrabbed = true;
+                ArmDragMoved = false;
                 ArmDragStarted?.Invoke(armHandle);
                 evt.StopPropagation();
                 return;
@@ -4294,6 +4339,13 @@ namespace OmsiMapEditor.UI
 
         private void OnPointerMove(PointerMoveEvent evt)
         {
+            // UI Toolkit reports a second pressed button during a captured drag as a move that names the button.
+            if (dragMode == DragMode.JunctionArm && evt.button == 1)
+            {
+                CancelDrag();
+                evt.StopPropagation();
+                return;
+            }
             var position = (Vector2)evt.localPosition;
             hoverPosition = position;
             PointerShift = evt.shiftKey;
@@ -4347,6 +4399,8 @@ namespace OmsiMapEditor.UI
                     SplineEndDragged?.Invoke(dragged.x + originX, dragged.y + originY, evt.altKey);
                     break;
                 case DragMode.JunctionArm:
+                    if (!ArmDragMoved && Vector2.Distance(position, dragStartPointer) >= DragThreshold)
+                        ArmDragMoved = true;
                     var turned = ScreenToMap(position);
                     ArmDragged?.Invoke(turned.x + originX, turned.y + originY, evt.altKey);
                     break;
@@ -4451,7 +4505,10 @@ namespace OmsiMapEditor.UI
             {
                 var released = ScreenToMap((Vector2)evt.localPosition);
                 EndDrag();
+                if (Vector2.Distance((Vector2)evt.localPosition, dragStartPointer) >= DragThreshold)
+                    ArmDragMoved = true;
                 ArmDropped?.Invoke(released.x + originX, released.y + originY, evt.altKey);
+                ArmGrabbed = false;
                 MarkDirtyRepaint();
                 evt.StopPropagation();
                 return;
@@ -4744,6 +4801,13 @@ namespace OmsiMapEditor.UI
             return result;
         }
 
+        /// <summary>Cancels a running handle drag (road piece or junction arm) like Esc, e.g. when undo or redo changes the working copy under it.</summary>
+        public void CancelArmDrag()
+        {
+            if (dragMode == DragMode.JunctionArm)
+                CancelDrag();
+        }
+
         private void CancelDrag()
         {
             if (dragMode == DragMode.None)
@@ -4752,6 +4816,8 @@ namespace OmsiMapEditor.UI
             var arm = dragMode == DragMode.JunctionArm;
             var markingPoint = dragMode == DragMode.MarkingPoint;
             EndDrag();
+            if (arm)
+                ArmGrabbed = false;
             if (splineEnd)
                 SplineEndDragCancelled?.Invoke();
             if (arm)
