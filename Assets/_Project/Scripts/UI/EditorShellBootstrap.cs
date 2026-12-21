@@ -610,6 +610,8 @@ namespace OmsiMapEditor.UI
                 mapCanvas.ArmDropped += (x, y, alt) => PreviewArmTurn(x, y, true, alt);
                 mapCanvas.ArmDragCancelled += () =>
                 {
+                    if (CancelPieceAngleDrag())
+                        return;
                     armRebuild = null;
                     mapCanvas.ClearRoadPreview();
                     SetStatusT("junction.turn_cancelled");
@@ -3202,6 +3204,13 @@ namespace OmsiMapEditor.UI
             if (mapCanvas == null)
                 return;
             var item = selection.Count == 1 ? selection[0] : null;
+            if (CanEdit && item?.Tile != null && IsRoadPiece(item.Record))
+            {
+                // A road piece has one handle, on its arm: it turns the angle of the mouth (EditorShellRoadPieceAngle.cs).
+                var pieceHandle = PieceAngleHandle(item);
+                mapCanvas.SetArmHandles(pieceHandle.HasValue ? new[] { pieceHandle.Value } : null);
+                return;
+            }
             if (!CanEdit || item?.Tile == null || MadeJunction(item.Record.AssetPath) == null)
             {
                 mapCanvas.SetArmHandles(null);
@@ -3224,6 +3233,8 @@ namespace OmsiMapEditor.UI
         private void StartArmTurn(int arm)
         {
             armRebuild = null;
+            if (StartPieceAngleDrag())
+                return;
             draggedArm = arm;
             var item = selection.Count == 1 ? selection[0] : null;
             var made = item == null ? null : MadeJunction(item.Record.AssetPath);
@@ -3242,6 +3253,18 @@ namespace OmsiMapEditor.UI
         /// </summary>
         private void PreviewArmTurn(double x, double y, bool commit, bool alt)
         {
+            if (pieceAngleGrabRefused)
+            {
+                // A refused grab of a road piece's angle handle: the reason stays; the release ends the arm drag.
+                if (commit)
+                    pieceAngleGrabRefused = false;
+                return;
+            }
+            if (pieceAngleDrag != null)
+            {
+                PreviewPieceAngle(x, y, commit, alt);
+                return;
+            }
             if (armRebuild == null || currentSummary == null || mapCanvas == null)
                 return;
             var rebuild = armRebuild;
@@ -9412,7 +9435,33 @@ namespace OmsiMapEditor.UI
         {
             statusKey = null;
             statusArguments = null;
+            statusTone = StatusTone.Normal;
             ShowStatusText(message);
+        }
+
+        /// <summary>The colour of the status line: normal, yellow for a warning, red for an error. Reset by the next message.</summary>
+        private enum StatusTone
+        {
+            Normal,
+            Warning,
+            Error
+        }
+
+        private StatusTone statusTone;
+
+        /// <summary>Colours the message just set with <see cref="SetStatus"/> or <see cref="SetStatusT"/>.</summary>
+        private void ToneStatus(StatusTone tone)
+        {
+            statusTone = tone;
+            ApplyStatusTone();
+        }
+
+        private void ApplyStatusTone()
+        {
+            if (statusLabel == null)
+                return;
+            statusLabel.EnableInClassList("status-message-warning", statusTone == StatusTone.Warning);
+            statusLabel.EnableInClassList("status-message-error", statusTone == StatusTone.Error);
         }
 
         /// <summary>Writes the message; its tooltip holds the whole text, as the one line of the status bar cuts long messages off.</summary>
@@ -9430,6 +9479,7 @@ namespace OmsiMapEditor.UI
             }
             statusLabel.text = OneLine(message);
             statusLabel.tooltip = message;
+            ApplyStatusTone();
         }
 
         /// <summary>
@@ -9440,6 +9490,7 @@ namespace OmsiMapEditor.UI
         {
             statusKey = key;
             statusArguments = arguments;
+            statusTone = StatusTone.Normal;
             ShowStatusText(Loc.T(key, arguments)); // i18n:keys
         }
 
@@ -10277,14 +10328,14 @@ namespace OmsiMapEditor.UI
             }
         }
 
-        private static TextField AddEditField(VisualElement container, string labelKey, double value)
+        private static TextField AddEditField(VisualElement container, string labelKey, double value, bool fullWhenFocused = true)
         {
             var field = new TextField { value = OmsiNumberFormat.Format(value) };
             LocBindings.Text(field, labelKey); // i18n:keys
             field.AddToClassList("inspector-edit-field");
             container.Add(field);
             // Every number field of the inspector shows three decimals and keeps the full value (RoundedFieldValue).
-            RoundedFieldValue.Attach(field);
+            RoundedFieldValue.Attach(field, fullWhenFocused);
             return field;
         }
 

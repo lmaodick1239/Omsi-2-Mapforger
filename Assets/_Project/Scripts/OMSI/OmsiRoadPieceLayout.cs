@@ -170,14 +170,24 @@ namespace OmsiMapEditor.OMSI
     /// <summary>A line parallel to a corner's kerb line (<see cref="OmsiRoadPieceShape.Parallel"/>).</summary>
     public sealed class OmsiRoadPieceParallelLine
     {
-        /// <summary>From the corner's start on the main road to the arm's start, with heights.</summary>
+        /// <summary>
+        /// From the corner's start on the main road (at a taper from where the part's outer edge leaves it, see <see cref="KerbStart"/>) to
+        /// the arm's start, with heights.
+        /// </summary>
         public List<OmsiPiecePoint> Points { get; } = new List<OmsiPiecePoint>();
 
-        /// <summary>For each point, how far along the kerb line it lies: 0 at the corner's start, 1 at the arm's start.</summary>
+        /// <summary>For each point, how far along the kerb line it lies: 0 at the corner's start (less before it), 1 at the arm's start.</summary>
         public List<double> Shares { get; } = new List<double>();
 
         /// <summary>The kerb line's length from the corner's start to the arm's start, in metres.</summary>
         public double KerbLength { get; internal set; }
+
+        /// <summary>
+        /// The corner's start (share 0) as a station of the piece where the line begins before it: at a taper, whose lines all begin where
+        /// the part's outer edge leaves the main road (its mitre), their points before the start (that lead point, a line's own mitre) with
+        /// a negative share, the station from the start over <see cref="KerbLength"/>. Null when the line begins at the start.
+        /// </summary>
+        public double? KerbStart { get; internal set; }
     }
 
     /// <summary>One area (or, for a layer without width such as a kerb, one line) of the piece's plan.</summary>
@@ -454,6 +464,15 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>The auto taper's flare in widths of the side carriageway.</summary>
         public const double TaperFlareWidths = 3.0;
+
+        /// <summary>
+        /// The auto taper's flare is at most this long (owner, 19.12.2026): wide side roads at sharp angles otherwise reached 60 to over
+        /// 100 m along the main road. A longer flare the user chose is kept.
+        /// </summary>
+        public const double TaperFlareMaximum = 15.0;
+
+        /// <summary>The flare an acute corner gets on its own for a side carriageway of this width.</summary>
+        public static double AutoTaperFlare(double sideCarriagewayWidth) => Math.Min(TaperFlareWidths * sideCarriagewayWidth, TaperFlareMaximum);
 
         /// <summary>The arm runs on this far past the farther corner (design, section 3).</summary>
         public const double ArmRest = 1.0;
@@ -1105,7 +1124,7 @@ namespace OmsiMapEditor.OMSI
                     var mainHasKerb = (sigma > 0 ? mainLayers.RightSide : mainLayers.LeftSide).Exists(layer => layer.Kind == OmsiLayerKind.Kerb && !kerbsAcross.Contains(layer.Index));
                     if (interior < TaperBelowDegrees)
                     {
-                        var flare = Math.Max(corner.Flare, TaperFlareWidths * sideRoad.Width);
+                        var flare = Math.Max(corner.Flare, AutoTaperFlare(sideRoad.Width));
                         corner.Kind = OmsiRoadPieceCornerKind.Taper;
                         Warnings.Add("The " + name + " corner is acute at " + Degrees(interior) + ": it starts as a taper with a flare of " + Metres(flare) +
                                      " instead of " + Metres(corner.Flare) + ".");
@@ -1787,18 +1806,18 @@ namespace OmsiMapEditor.OMSI
                 var sideOuter = Math.Max(sideA, sideB);
                 var mainInner = inner - edge;
                 var mainOuter = outer - edge;
-                var start = corner.Start;
                 var pieceEnd = corner.Up ? -mouthStation : length - mouthStation;
                 var path = KerbPath(corner, Math.Max(armStart, corner.ArmDistance));
                 var lengths = new double[path.Count];
                 for (var index = 1; index < path.Count; index++)
                     lengths[index] = lengths[index - 1] + Math.Sqrt(Square(path[index][0] - path[index - 1][0]) + Square(path[index][1] - path[index - 1][1]));
                 var total = Math.Max(lengths[path.Count - 1], 1e-9);
-                var innerLine = Offset(path, lengths, total, corner.Up, mainInner, sideInner);
-                var outerLine = Offset(path, lengths, total, corner.Up, mainOuter, sideOuter);
+                // At a taper the band's edges leave the main road where their parallels meet them (a mitre), the outer one furthest out.
+                var innerLine = Offset(path, lengths, total, corner.Up, mainInner, sideInner, out var innerStart);
+                var outerLine = Offset(path, lengths, total, corner.Up, mainOuter, sideOuter, out var outerStart);
                 var shares = new List<double>();
                 var points = new List<double[]>();
-                foreach (var along in Stations(pieceEnd, start))
+                foreach (var along in Stations(pieceEnd, innerStart))
                 {
                     points.Add(CurvePoint(along, inner));
                     shares.Add(0.0);
@@ -1815,7 +1834,7 @@ namespace OmsiMapEditor.OMSI
                         points.Add(new[] { outerLine[index][0], outerLine[index][1] });
                         shares.Add(outerLine[index][2]);
                     }
-                    foreach (var along in Stations(start, pieceEnd))
+                    foreach (var along in Stations(outerStart, pieceEnd))
                     {
                         points.Add(CurvePoint(along, outer));
                         shares.Add(0.0);
@@ -1838,9 +1857,22 @@ namespace OmsiMapEditor.OMSI
                 // of the layer between two such lines, so a strip meets its partner strip of the side road exactly at the arm's start.
                 shape.Parallel = (mainT, sideT, mainLayerHeight, sideLayerHeight) =>
                 {
-                    var parallel = Offset(path, lengths, total, corner.Up, sigma * mainT - edge, SideOffset(sigma * sideT));
+                    var parallel = Offset(path, lengths, total, corner.Up, sigma * mainT - edge, SideOffset(sigma * sideT), out var lineStart);
                     var target = baseHeight + sideLayerHeight - sideRoadHeight;
                     var result = new OmsiRoadPieceParallelLine { KerbLength = total };
+                    // At a taper every line of the part begins where its outer edge leaves the main road: up to its own mitre it runs
+                    // along the main road, so the bands start across the band the spline draws up to there, without a gap or overlap.
+                    // Every such line, the outer edge too, counts its shares from the corner's start, so MainV gives each point the v of the
+                    // main road at its station: the lead point and a line's own mitre lie before the start, with a negative share.
+                    if (corner.Kind == OmsiRoadPieceCornerKind.Taper && Math.Abs(lineStart - corner.Start) < Math.Abs(outerStart - corner.Start) - 1e-6)
+                    {
+                        Canon(outerStart, sigma * mainT, out var leadX, out var leadY);
+                        result.KerbStart = corner.Start + mouthStation;
+                        result.Points.Add(new OmsiPiecePoint(outerStart + mouthStation, mainT, sigma * (leadX - edge), leadY, Blended(leadX, leadY, mainLayerHeight, sideLayerHeight)));
+                        result.Shares.Add(KerbShare(corner, outerStart, total));
+                    }
+                    else if (corner.Kind == OmsiRoadPieceCornerKind.Taper && Math.Abs(lineStart - corner.Start) > 1e-9)
+                        result.KerbStart = corner.Start + mouthStation;
                     foreach (var point in parallel)
                     {
                         Curve(point[0], point[1], out var along, out var u);
@@ -1855,9 +1887,13 @@ namespace OmsiMapEditor.OMSI
             /// <summary>
             /// A line parallel to the kerb path at a distance blending from <paramref name="mainDistance"/> to <paramref name="sideDistance"/>
             /// on the land side; loops where the distance exceeds the curve's radius are cut out. Points are x, y and the blend share.
+            /// <paramref name="startAlong"/> is the station where the line leaves the main band's edge at <paramref name="mainDistance"/>: the
+            /// corner's start, or at a taper's kink the line's first crossing of that edge, where it begins mitred (ADR 106, acute angles).
             /// </summary>
-            private List<double[]> Offset(List<double[]> path, double[] lengths, double total, bool up, double mainDistance, double sideDistance)
+            private List<double[]> Offset(List<double[]> path, double[] lengths, double total, bool up, double mainDistance, double sideDistance, out double startAlong)
             {
+                var corner = corners[up ? 0 : 1];
+                startAlong = corner.Start;
                 var result = new List<double[]>();
                 for (var index = 0; index < path.Count; index++)
                 {
@@ -1879,16 +1915,71 @@ namespace OmsiMapEditor.OMSI
                 }
                 if (Math.Abs(mainDistance) < 1e-9 && Math.Abs(sideDistance) < 1e-9)
                     return result;
-                // The first point lies exactly on the main band's edge.
-                Canon(corners[up ? 0 : 1].Start, edge + mainDistance, out var startX, out var startY);
-                result[0][0] = startX;
-                result[0][1] = startY;
                 // The last point lies exactly on the side layer's edge at the arm's start.
                 var last = path[path.Count - 1];
                 ArmPoint(ArmDistance(last[0], last[1]), (up ? sideUpEdge : sideDownEdge) + (up ? 1.0 : -1.0) * sideDistance, out var endX, out var endY);
                 result[result.Count - 1][0] = endX;
                 result[result.Count - 1][1] = endY;
+                // A taper kinks off the main edge towards the land side, the side its parallels lie on: they begin under the main band's edge
+                // and cross it a little before the corner's start (on a straight main road by mainDistance * tan(kink / 2)). Such a line
+                // begins at that crossing, the band's edge running straight up to it, so the outline does not fold back there.
+                if (corner.Kind == OmsiRoadPieceCornerKind.Taper && corner.Kink > 0.0 && mainDistance > 1e-9 && Mitre(result, edge + mainDistance, corner, total, out startAlong))
+                    return RemoveLoops(result);
+                startAlong = corner.Start;
+                // The first point lies exactly on the main band's edge.
+                Canon(corner.Start, edge + mainDistance, out var startX, out var startY);
+                result[0][0] = startX;
+                result[0][1] = startY;
                 return RemoveLoops(result);
+            }
+
+            /// <summary>
+            /// Cuts <paramref name="line"/> where it first crosses the main band's edge at <paramref name="level"/> (u) from below: the points
+            /// before are dropped, the crossing, exactly on that edge, becomes the first point. False when the line does not start below it.
+            /// The crossing's share is its station along the main road from the corner's start, towards the mouth, over the kerb line's
+            /// length (negative before the start), so the v of the main road at it follows from the share as at every other point.
+            /// </summary>
+            private bool Mitre(List<double[]> line, double level, Corner corner, double total, out double along)
+            {
+                along = 0.0;
+                double LevelOf(double x, double y)
+                {
+                    Curve(x, y, out _, out var u);
+                    return u - level;
+                }
+
+                if (LevelOf(line[0][0], line[0][1]) >= -1e-9)
+                    return false;
+                for (var index = 1; index < line.Count; index++)
+                {
+                    var a = line[index - 1];
+                    var b = line[index];
+                    if (LevelOf(b[0], b[1]) < 0.0)
+                        continue;
+                    // On a straight main road u is linear along the segment; in a curve nearly so: bisect.
+                    double low = 0.0, high = 1.0;
+                    for (var iteration = 0; iteration < 60; iteration++)
+                    {
+                        var middle = 0.5 * (low + high);
+                        if (LevelOf(a[0] + (b[0] - a[0]) * middle, a[1] + (b[1] - a[1]) * middle) < 0.0)
+                            low = middle;
+                        else
+                            high = middle;
+                    }
+                    Curve(a[0] + (b[0] - a[0]) * high, a[1] + (b[1] - a[1]) * high, out along, out _);
+                    Canon(along, level, out var x, out var y);
+                    var share = KerbShare(corner, along, total);
+                    line.RemoveRange(0, index);
+                    line.Insert(0, new[] { x, y, share });
+                    return true;
+                }
+                return false;
+            }
+
+            /// <summary>The share along a corner's kerb line of a station on the main road: 0 at the corner's start, negative away from the mouth.</summary>
+            private static double KerbShare(Corner corner, double along, double total)
+            {
+                return (corner.Up ? along - corner.Start : corner.Start - along) / total;
             }
 
             private static List<double[]> RemoveLoops(List<double[]> line)

@@ -29,7 +29,11 @@ namespace OmsiMapEditor.UI
         }
 
         /// <summary>Makes <paramref name="field"/>, which holds the full text, show the rounded one until it is focused.</summary>
-        public static void Attach(TextField field)
+        /// <param name="fullWhenFocused">
+        /// True: the field shows the full text while it has the focus. False: it keeps the rounded display (a field that is focused for the user
+        /// by the program, such as by the context menu, looks the same as one that is not); a field left as shown still applies the full value.
+        /// </param>
+        public static void Attach(TextField field, bool fullWhenFocused = true)
         {
             var full = field.value ?? string.Empty;
             var display = DisplayOf(full);
@@ -38,6 +42,8 @@ namespace OmsiMapEditor.UI
             var state = new State { Full = full, Display = display };
             field.userData = state;
             field.SetValueWithoutNotify(display);
+            if (!fullWhenFocused)
+                return;
             field.RegisterCallback<FocusInEvent>(_ =>
             {
                 if (field.value == state.Display)

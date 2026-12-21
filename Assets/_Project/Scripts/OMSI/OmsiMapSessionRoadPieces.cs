@@ -544,47 +544,18 @@ namespace OmsiMapEditor.OMSI
                 throw new ArgumentNullException(nameof(model));
             if (!model.IsBuilt || model.Paths == null)
                 throw new ArgumentException("The piece made again was not built: " + string.Join(" ", model.Errors), nameof(model));
-            var workspace = RequireWorkspace();
+            RequireWorkspace();
             var result = new OmsiRoadPieceRebuildResult();
             if (EditedVariant != null)
             {
                 result.Blockers.Add("Road pieces are not made again in a chrono variant.");
                 return result;
             }
-            var mapping = model.Paths.Mapping;
-            var lengths = model.Paths.Lengths;
-            var tilePath = OmsiRelativePath.Normalize(tile.FileName);
-            var tileBefore = workspace.ReadAllBytes(tilePath);
-            var tileFile = OmsiRecordFile.Parse(tileBefore, OmsiTileRecordLayouts.Instance);
-            var view = FindObject(tileFile, piece.Id, tile.FileName);
-            var config = OmsiRecordFile.Parse(workspace.ReadAllBytes(GlobalConfigFileName), OmsiGlobalConfigLayouts.Instance);
-            var tileIndex = TileIndexOf(config, tilePath);
 
             // All checks first.
-            var rules = OmsiPathKeys.RemapRules(tileBefore, tileFile.Records.IndexOf(view.Record), mapping);
-            result.Blockers.AddRange(rules.Blockers);
-            result.Warnings.AddRange(rules.Warnings);
-            int? numberBase = null;
-            var count = AssetPathCount;
-            if (count != null && OmsiTilePathNumbers.Of(tileFile, count).TryGetValue(piece.Id, out var first))
-                numberBase = first;
-            else
-                result.Warnings.Add("The tile-wide path numbers in " + tilePath + " cannot be told; tracks keep the numbers of later elements.");
-            var timetables = new List<KeyValuePair<string, OmsiPathRemapResult>>();
-            var files = new List<string>(workspace.EnumerateFiles(TimetableFolder, "*.ttr", false));
-            var links = TimetableFolder + "\\StnLinks.cfg";
-            if (workspace.FileExists(links))
-                files.Add(links);
-            foreach (var file in files)
-            {
-                if (!workspace.FileExists(file))
-                    continue;
-                var remapped = OmsiPathKeys.RemapTimetable(workspace.ReadAllBytes(file), file, tileIndex, piece.Id, mapping, lengths, numberBase);
-                result.Blockers.AddRange(remapped.Blockers);
-                result.Warnings.AddRange(remapped.Warnings);
-                if (remapped.Bytes != null)
-                    timetables.Add(new KeyValuePair<string, OmsiPathRemapResult>(file, remapped));
-            }
+            var check = CheckPieceRebuild(tile, piece, model);
+            result.Blockers.AddRange(check.Blockers);
+            result.Warnings.AddRange(check.Warnings);
             if (result.Blockers.Count > 0)
                 return result;
 
@@ -594,13 +565,82 @@ namespace OmsiMapEditor.OMSI
                 result.Blockers.Add("The OMSI installation that holds the map was not found; the piece cannot be written.");
                 return result;
             }
+            var change = ApplyPieceRebuild(installation, projectName, tile, piece, model, check, out var written);
+            result.AssetPath = written.AssetPath;
+            result.Written = written;
+            result.Change = change;
+            return result;
+        }
+
+        /// <summary>What making a placed piece again needs, checked before anything is written (<see cref="CheckPieceRebuild"/>).</summary>
+        private sealed class PieceRebuildCheck
+        {
+            public string TilePath;
+            public byte[] TileBefore;
+            public OmsiPathRemapResult Rules;
+            public readonly List<KeyValuePair<string, OmsiPathRemapResult>> Timetables = new List<KeyValuePair<string, OmsiPathRemapResult>>();
+            public readonly List<string> Blockers = new List<string>();
+            public readonly List<string> Warnings = new List<string>();
+        }
+
+        /// <summary>
+        /// Checks every file that names the paths of a piece to be made again with <paramref name="model"/>: the [rule] records after it, the
+        /// tracks (.ttr) and StnLinks.cfg, and works out their renumbered bytes. Nothing is written.
+        /// </summary>
+        private PieceRebuildCheck CheckPieceRebuild(OmsiTileSummary tile, OmsiObjectRecord piece, OmsiRoadPieceModel model)
+        {
+            var workspace = RequireWorkspace();
+            var check = new PieceRebuildCheck();
+            var mapping = model.Paths.Mapping;
+            var lengths = model.Paths.Lengths;
+            check.TilePath = OmsiRelativePath.Normalize(tile.FileName);
+            check.TileBefore = workspace.ReadAllBytes(check.TilePath);
+            var tileFile = OmsiRecordFile.Parse(check.TileBefore, OmsiTileRecordLayouts.Instance);
+            var view = FindObject(tileFile, piece.Id, tile.FileName);
+            var config = OmsiRecordFile.Parse(workspace.ReadAllBytes(GlobalConfigFileName), OmsiGlobalConfigLayouts.Instance);
+            var tileIndex = TileIndexOf(config, check.TilePath);
+
+            check.Rules = OmsiPathKeys.RemapRules(check.TileBefore, tileFile.Records.IndexOf(view.Record), mapping);
+            check.Blockers.AddRange(check.Rules.Blockers);
+            check.Warnings.AddRange(check.Rules.Warnings);
+            int? numberBase = null;
+            var count = AssetPathCount;
+            if (count != null && OmsiTilePathNumbers.Of(tileFile, count).TryGetValue(piece.Id, out var first))
+                numberBase = first;
+            else
+                check.Warnings.Add("The tile-wide path numbers in " + check.TilePath + " cannot be told; tracks keep the numbers of later elements.");
+            var files = new List<string>(workspace.EnumerateFiles(TimetableFolder, "*.ttr", false));
+            var links = TimetableFolder + "\\StnLinks.cfg";
+            if (workspace.FileExists(links))
+                files.Add(links);
+            foreach (var file in files)
+            {
+                if (!workspace.FileExists(file))
+                    continue;
+                var remapped = OmsiPathKeys.RemapTimetable(workspace.ReadAllBytes(file), file, tileIndex, piece.Id, mapping, lengths, numberBase);
+                check.Blockers.AddRange(remapped.Blockers);
+                check.Warnings.AddRange(remapped.Warnings);
+                if (remapped.Bytes != null)
+                    check.Timetables.Add(new KeyValuePair<string, OmsiPathRemapResult>(file, remapped));
+            }
+            return check;
+        }
+
+        /// <summary>
+        /// Writes the piece made again to a new folder and gives the placed object that file, its renumbered rules and the renumbered timetables,
+        /// as one step written to the workspace. When the workspace cannot be written, the new folder is removed again and the failure thrown.
+        /// </summary>
+        private OmsiObjectChange ApplyPieceRebuild(string installation, string projectName, OmsiTileSummary tile, OmsiObjectRecord piece, OmsiRoadPieceModel model,
+            PieceRebuildCheck check, out OmsiGeneratedObjectWrite written)
+        {
             // The textures the piece's former folder holds unchanged are linked, not copied (ADR 106, 15 December 2026).
-            var written = OmsiGeneratedObjectStore.WriteObject(installation, projectName, "Road piece " + Int(piece.Id), model.Generated, piece.AssetPath);
+            written = OmsiGeneratedObjectStore.WriteObject(installation, projectName, "Road piece " + Int(piece.Id), model.Generated, piece.AssetPath);
             var assetPath = written.AssetPath;
             OmsiObjectChange change;
             try
             {
-                change = ReplacePieceFiles(tile, piece, assetPath, rules.Bytes ?? tileBefore, tileBefore, tilePath, mapping, timetables);
+                change = ReplacePieceFiles(tile, piece, assetPath, check.Rules.Bytes ?? check.TileBefore, check.TileBefore, check.TilePath, model.Paths.Mapping,
+                    check.Timetables);
             }
             catch (Exception failure)
             {
@@ -618,12 +658,9 @@ namespace OmsiMapEditor.OMSI
                 }
                 throw;
             }
-            result.AssetPath = assetPath;
-            result.Written = written;
             piece.AssetPath = assetPath;
             SetRules(piece, change.RulesAfter);
-            result.Change = change;
-            return result;
+            return change;
         }
 
         /// <summary>Gives the piece its new object file in the tile and the remapped timetables, as one step written to the workspace.</summary>

@@ -171,6 +171,8 @@ namespace OmsiMapEditor.UI
             }
             ForgetPiecePlans();
             RememberMadeObject(OmsiObjectOutlineCatalog.InstallationRootOfMap(currentSummary.RootPath), result.Written);
+            // The piece has a new object file, whose outline the map does not have yet (the selection frame needs it).
+            EnsureOutline(item.AssetPath);
             PushSteps(new List<object> { result.Change }, description);
             var notes = new List<string>(result.Warnings);
             notes.AddRange(edit.Warnings);
@@ -197,6 +199,7 @@ namespace OmsiMapEditor.UI
             var label = new Label(text);
             label.AddToClassList(muted ? "muted" : "inspector-edit-name");
             label.AddToClassList("inspector-edit-hint");
+            label.AddToClassList("inspector-note-whole");
             parent.Add(label);
         }
 
@@ -286,6 +289,7 @@ namespace OmsiMapEditor.UI
                     return;
                 }
                 AddPieceNote(body, Loc.T("roadpiece.fixed_note"), true);
+                AddPieceAngle(body, tile, item, mouth.AngleDegrees, canEdit);
 
                 var corners = UpperLabel("roadpiece.corners");
                 corners.AddToClassList("inspector-section-heading");

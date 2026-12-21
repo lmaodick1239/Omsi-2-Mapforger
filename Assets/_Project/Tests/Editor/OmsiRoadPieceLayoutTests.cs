@@ -273,15 +273,319 @@ namespace OmsiMapEditor.Tests
             AssertBuilt(layout);
             var down = layout.Corners.Single(corner => !corner.Upstream);
             Assert.AreEqual(OmsiRoadPieceCornerKind.Taper, down.Kind);
-            Assert.AreEqual(3.0 * 7.0, down.Flare, 1e-9, "flare of three widths of the side carriageway");
+            // Three widths of the 7-m side carriageway would be 21 m; the auto flare stops at 15 m (owner, 19.12.2026).
+            Assert.AreEqual(15.0, down.Flare, 1e-9, "flare of three widths of the side carriageway, at most 15 m");
+            Assert.AreEqual(Math.Atan(0.5 * 7.0 / 15.0) * 180.0 / Math.PI, down.KinkDegrees, 1e-9, "kink atan(half the side carriageway / flare)");
             Assert.AreEqual(down.Radius, down.FlareRadius, "a taper has no basket arc");
-            Assert.IsTrue(layout.Warnings.Any(warning => warning.Contains("acute at " + angle + "°") && warning.Contains("taper")), string.Join("\n", layout.Warnings));
+            Assert.IsTrue(layout.Warnings.Any(warning => warning.Contains("acute at " + angle + "°") && warning.Contains("taper with a flare of 15 m")),
+                string.Join("\n", layout.Warnings));
             Assert.IsFalse(layout.Shapes.Any(shape => shape.Kind == OmsiLayerKind.Kerb && shape.Upstream == false && shape.Part == OmsiRoadPieceShapePart.RoundCorner),
                 "no kerb round a taper");
             AssertTaper(layout, down);
             var up = layout.Corners.Single(corner => corner.Upstream);
             Assert.AreEqual(OmsiRoadPieceCornerKind.Kerb, up.Kind, "the obtuse corner stays kerbed");
             AssertValidPolygons(layout);
+        }
+
+        /// <summary>
+        /// The auto taper's flare is three widths of the side carriageway, at most 15 m (owner, 19.12.2026): narrow side roads keep three
+        /// widths, an 11-m side road gets 15 m and with it a sharper kink of atan(5.5 / 15).
+        /// </summary>
+        [TestCase(4.0, 12.0)]
+        [TestCase(5.0, 15.0)]
+        [TestCase(7.0, 15.0)]
+        [TestCase(11.0, 15.0)]
+        public void TheAutoTaperFlareIsThreeSideWidthsAtMostFifteenMetres(double sideCarriageway, double expectedFlare)
+        {
+            Assert.AreEqual(expectedFlare, OmsiRoadPieceLayout.AutoTaperFlare(sideCarriageway), 1e-12);
+            var side = Layers(SideStreet(sideCarriageway));
+            var layout = OmsiRoadPieceLayout.Build(Piece(0, 300, 150, OmsiRoadPieceSide.Right, 35), Layers(Street), side, Spline(320));
+            AssertBuilt(layout);
+            var down = layout.Corners.Single(corner => !corner.Upstream);
+            Assert.AreEqual(OmsiRoadPieceCornerKind.Taper, down.Kind);
+            Assert.AreEqual(expectedFlare, down.Flare, 1e-9);
+            Assert.AreEqual(Math.Atan(0.5 * sideCarriageway / expectedFlare) * 180.0 / Math.PI, down.KinkDegrees, 1e-9);
+            AssertTaper(layout, down);
+            AssertValidPolygons(layout);
+        }
+
+        /// <summary>A side street with 2-m sidewalks and a carriageway of this width: one lane up to 5 m, two up to 10 m, else four.</summary>
+        private static string SideStreet(double carriageway)
+        {
+            var lanes = carriageway <= 4.0 ? 1 : carriageway <= 10.0 ? 2 : 4;
+            var lane = (carriageway / lanes).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var drives = Enumerable.Range(0, lanes).Select(index => "drive " + lane + (index < lanes / 2 ? " back" : string.Empty));
+            return "walk 2 | " + string.Join(" | ", drives) + " | walk 2";
+        }
+
+        /// <summary>A flare the user chose longer than the auto flare is kept, also beyond 15 m.</summary>
+        [Test]
+        public void AnAcuteCornerKeepsALongerFlareTheUserChose()
+        {
+            var definition = Piece(0, 300, 150, OmsiRoadPieceSide.Right, 35);
+            definition.Mouths[0].Downstream.Flare = 25.0;
+            var layout = OmsiRoadPieceLayout.Build(definition, Layers(Street), Layers(SideStreet(11.0)), Spline(320));
+            AssertBuilt(layout);
+            var down = layout.Corners.Single(corner => !corner.Upstream);
+            Assert.AreEqual(OmsiRoadPieceCornerKind.Taper, down.Kind);
+            Assert.AreEqual(25.0, down.Flare, 1e-9);
+            Assert.AreEqual(Math.Atan(5.5 / 25.0) * 180.0 / Math.PI, down.KinkDegrees, 1e-9);
+            AssertTaper(layout, down);
+        }
+
+        /// <summary>Wide sidewalks as on Grundorf's streets (3 m and 5 m), whose outlines crossed themselves round a taper before the mitre.</summary>
+        internal const string WideWalkStreet = "walk 3 | drive 4 back | drive 4 | walk 3";
+
+        internal const string WiderWalkStreet = "walk 4.9 | drive 4 back | drive 4 | walk 4.9";
+
+        /// <summary>
+        /// Round a taper (under 45°) the sidewalk's outer edge leaves the main road mitred where the parallel to the kinked kerb line meets
+        /// it, mainDistance * tan(kink / 2) before the corner's start, and does not run back along s: behind that station the sidewalk is
+        /// the plain band. Every line parallel to the kerb line across the sidewalk begins at that station, where the spline's band ends
+        /// (ADR 106, acute angles on wide sidewalks).
+        /// </summary>
+        [TestCase(20.0, OmsiRoadPieceSide.Right)]
+        [TestCase(25.0, OmsiRoadPieceSide.Right)]
+        [TestCase(30.0, OmsiRoadPieceSide.Right)]
+        [TestCase(35.0, OmsiRoadPieceSide.Right)]
+        [TestCase(40.0, OmsiRoadPieceSide.Right)]
+        [TestCase(44.0, OmsiRoadPieceSide.Right)]
+        [TestCase(136.0, OmsiRoadPieceSide.Right)]
+        [TestCase(140.0, OmsiRoadPieceSide.Right)]
+        [TestCase(145.0, OmsiRoadPieceSide.Right)]
+        [TestCase(150.0, OmsiRoadPieceSide.Right)]
+        [TestCase(155.0, OmsiRoadPieceSide.Right)]
+        [TestCase(160.0, OmsiRoadPieceSide.Right)]
+        [TestCase(20.0, OmsiRoadPieceSide.Left)]
+        [TestCase(25.0, OmsiRoadPieceSide.Left)]
+        [TestCase(30.0, OmsiRoadPieceSide.Left)]
+        [TestCase(35.0, OmsiRoadPieceSide.Left)]
+        [TestCase(40.0, OmsiRoadPieceSide.Left)]
+        [TestCase(44.0, OmsiRoadPieceSide.Left)]
+        [TestCase(136.0, OmsiRoadPieceSide.Left)]
+        [TestCase(140.0, OmsiRoadPieceSide.Left)]
+        [TestCase(145.0, OmsiRoadPieceSide.Left)]
+        [TestCase(150.0, OmsiRoadPieceSide.Left)]
+        [TestCase(155.0, OmsiRoadPieceSide.Left)]
+        [TestCase(160.0, OmsiRoadPieceSide.Left)]
+        public void RoundATaperAWideSidewalksOuterEdgeLeavesTheMainRoadMitred(double angle, OmsiRoadPieceSide side)
+        {
+            foreach (var mainProfile in new[] { WideWalkStreet, WiderWalkStreet })
+            {
+                var main = Layers(mainProfile);
+                var layout = OmsiRoadPieceLayout.Build(Piece(0, 300, 150, side, angle), main, Layers(WideWalkStreet), Spline(320));
+                var what = mainProfile + ", " + side + ", " + angle + "°";
+                Assert.IsTrue(layout.IsBuilt, what + ": " + string.Join(Environment.NewLine, layout.Errors));
+                AssertValidPolygons(layout);
+                var sidewalk = (side == OmsiRoadPieceSide.Right ? main.RightSide : main.LeftSide).Single(layer => layer.Kind == OmsiLayerKind.Sidewalk);
+                var innerT = side == OmsiRoadPieceSide.Right ? sidewalk.Left : sidewalk.Right;
+                var outerT = side == OmsiRoadPieceSide.Right ? sidewalk.Right : sidewalk.Left;
+                var taper = layout.Corners.Single(corner => corner.Kind == OmsiRoadPieceCornerKind.Taper);
+                Assert.AreEqual(angle < 90.0, !taper.Upstream, what);
+                var round = layout.Shapes.Single(shape => shape.Part == OmsiRoadPieceShapePart.RoundCorner && shape.LayerIndex == sidewalk.Index &&
+                                                          shape.Upstream == taper.Upstream);
+                // Away from the mouth: towards the piece's start at the upstream corner, towards its end downstream.
+                var away = taper.Upstream ? -1.0 : 1.0;
+                var width = Math.Abs(outerT - taper.Curve[0].T);
+                var expected = taper.MainStation + away * width * Math.Tan(taper.KinkDegrees * Math.PI / 180.0 / 2.0);
+                var onOuterEdge = round.Points.Where(point => Math.Abs(point.T - outerT) < 1e-6).ToList();
+                var cut = taper.Upstream ? onOuterEdge.Max(point => point.S) : onOuterEdge.Min(point => point.S);
+                // Exact to a millimetre where both sidewalks are 3 m wide; from 4.9 m the line's distance already blends a little towards
+                // the side road's 3 m at the mitre (about 3 mm further on).
+                var tolerance = mainProfile == WideWalkStreet ? 1e-3 : 1e-2;
+                Assert.AreEqual(expected, cut, tolerance, what + ": the outer edge leaves the main road at the mitre");
+                foreach (var point in round.Points.Where(point => away * (point.S - cut) > 1e-6))
+                    Assert.IsTrue(Math.Abs(point.T - innerT) < 1e-6 || Math.Abs(point.T - outerT) < 1e-6,
+                        what + ": behind the mitre the sidewalk is the plain band, not " + point);
+                foreach (var share in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
+                {
+                    var line = round.Parallel(innerT + (outerT - innerT) * share, 0.0, sidewalk.Height, sidewalk.Height);
+                    Assert.AreEqual(cut, line.Points[0].S, 1e-6, what + ": the line at " + share + " of the sidewalk begins where its outer edge leaves the main road");
+                    Assert.AreEqual(innerT + (outerT - innerT) * share, line.Points[0].T, 1e-6, what);
+                }
+            }
+        }
+
+        /// <summary>
+        /// A street with sidewalks of <paramref name="width"/> metres, narrower than a road type allows (1 m): the .sli of 1-m sidewalks
+        /// with their outer edges moved in (ADR 106, review H2: very narrow sidewalks round a taper).
+        /// </summary>
+        internal static byte[] NarrowWalkStreet(double width)
+        {
+            var text = OmsiRoadTypeWriter.Write(OmsiRoadType.Parse("walk 1 | drive 4 back | drive 4 | walk 1")).Sli;
+            var outer = (4.0 + width).ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.IsTrue(text.Contains("\r\n5.000\r\n") && text.Contains("\r\n-5.000\r\n"), "the sidewalks' outer edges at 5 m");
+            text = text.Replace("\r\n5.000\r\n", "\r\n" + outer + "\r\n").Replace("\r\n-5.000\r\n", "\r\n-" + outer + "\r\n");
+            return OmsiTextFile.Encode(text, OmsiTextEncoding.Windows1252);
+        }
+
+        /// <summary>
+        /// Both corners of the piece's mouth become tapers chosen by the user (kind=taper), their flare short enough for a kink of
+        /// <paramref name="kinkDegrees"/> off the main road: atan(half the side carriageway's width / flare).
+        /// </summary>
+        internal static void ChooseTapers(OmsiRoadPieceDefinition definition, double kinkDegrees, double sideCarriageway = 8.0)
+        {
+            var flare = TaperWideningWidths() * sideCarriageway / Math.Tan(kinkDegrees * Math.PI / 180.0);
+            foreach (var corner in new[] { definition.Mouths[0].Upstream, definition.Mouths[0].Downstream })
+            {
+                corner.Kind = OmsiRoadPieceCornerKind.Taper;
+                corner.Flare = flare;
+            }
+        }
+
+        private static double TaperWideningWidths() => OmsiRoadPieceLayout.TaperWideningWidths;
+
+        /// <summary>
+        /// At each taper of the layout every line parallel to the kerb line across the mouth side's sidewalk begins where its outer edge
+        /// leaves the main road (<see cref="OuterEdgeCut"/>), at its own place across, and counts its shares from the corner's start. Each
+        /// line ends at its place across the side road's partner layer, as the generator's lines do, so the outer edge is the layer's own.
+        /// </summary>
+        private static void AssertParallelsBeginAtTheMitre(OmsiRoadPieceLayout layout, OmsiCrossSectionLayers main, OmsiCrossSectionLayers sideLayers,
+            OmsiRoadPieceSide side, string what)
+        {
+            var sigma = side == OmsiRoadPieceSide.Right ? 1.0 : -1.0;
+            var sidewalk = (side == OmsiRoadPieceSide.Right ? main.RightSide : main.LeftSide).Single(layer => layer.Kind == OmsiLayerKind.Sidewalk);
+            var innerT = side == OmsiRoadPieceSide.Right ? sidewalk.Left : sidewalk.Right;
+            var outerT = side == OmsiRoadPieceSide.Right ? sidewalk.Right : sidewalk.Left;
+            var tapers = layout.Corners.Where(corner => corner.Kind == OmsiRoadPieceCornerKind.Taper).ToList();
+            Assert.IsNotEmpty(tapers, what);
+            foreach (var taper in tapers)
+            {
+                var round = layout.Shapes.Single(shape => shape.Part == OmsiRoadPieceShapePart.RoundCorner && shape.LayerIndex == sidewalk.Index &&
+                                                          shape.Upstream == taper.Upstream);
+                var cut = OuterEdgeCut(round, sidewalk, outerT);
+                var away = taper.Upstream ? -1.0 : 1.0;
+                Assert.Greater(away * (cut - taper.MainStation), 0.0, what + ": the outer edge leaves the main road before the corner's start");
+                var partner = sideLayers.ByIndex(round.PartnerLayerIndex);
+                var sideOuter = taper.Upstream == sigma > 0 ? partner.Right : partner.Left;
+                var sideInner = taper.Upstream == sigma > 0 ? partner.Left : partner.Right;
+                foreach (var share in new[] { 0.0, 0.25, 0.5, 0.75, 1.0 })
+                {
+                    var line = round.Parallel(innerT + (outerT - innerT) * share, sideInner + (sideOuter - sideInner) * share, sidewalk.Height, partner.Height);
+                    Assert.AreEqual(cut, line.Points[0].S, 1e-6, what + ": the line at " + share + " of the sidewalk begins where its outer edge leaves the main road");
+                    Assert.AreEqual(innerT + (outerT - innerT) * share, line.Points[0].T, 1e-6, what);
+                    Assert.IsNotNull(line.KerbStart, what + ": the line at " + share + " counts its shares from the corner's start");
+                    Assert.AreEqual(taper.MainStation, line.KerbStart.Value, 1e-6, what);
+                    Assert.Less(line.Shares[0], 0.0, what + ": the line begins before the corner's start");
+                    Assert.Greater(line.Shares[1], line.Shares[0], what + ": the shares along the line at " + share + " grow");
+                    for (var index = 2; index < line.Shares.Count; index++)
+                        Assert.GreaterOrEqual(line.Shares[index], line.Shares[index - 1], what + ": the shares along the line at " + share + " grow");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Where the outer edge of a layer round a corner leaves the main road: the first point of its parallel, which the ring's outline
+        /// holds as well (the extreme station of the ring's points on that edge is not it where the edge comes back to that t further on).
+        /// </summary>
+        private static double OuterEdgeCut(OmsiRoadPieceShape round, OmsiCrossSectionLayer layer, double outerT)
+        {
+            var first = round.Parallel(outerT, 0.0, layer.Height, layer.Height).Points[0];
+            Assert.AreEqual(outerT, first.T, 1e-6);
+            Assert.IsTrue(round.Points.Any(point => Math.Abs(point.S - first.S) < 1e-6 && Math.Abs(point.T - outerT) < 1e-6), round + ": the outline holds the outer edge's mitre");
+            return first.S;
+        }
+
+        /// <summary>
+        /// A taper chosen by the user at a corner of 60° or 120° with a short flare kinks 30° to 60° off the main road; the sidewalk's outer
+        /// edge leaves the main road mitred W * tan(kink / 2) before the corner's start (up to 0.58 W) and every parallel begins there
+        /// (ADR 106, review S2).
+        /// </summary>
+        [TestCase(60.0, OmsiRoadPieceSide.Right, 30.0)]
+        [TestCase(60.0, OmsiRoadPieceSide.Right, 60.0)]
+        [TestCase(60.0, OmsiRoadPieceSide.Left, 45.0)]
+        [TestCase(120.0, OmsiRoadPieceSide.Right, 45.0)]
+        [TestCase(120.0, OmsiRoadPieceSide.Left, 30.0)]
+        [TestCase(120.0, OmsiRoadPieceSide.Left, 60.0)]
+        public void AChosenTaperWithAShortFlareLeavesTheMainRoadMitred(double angle, OmsiRoadPieceSide side, double kink)
+        {
+            var main = Layers(WideWalkStreet);
+            var definition = Piece(0, 300, 150, side, angle);
+            ChooseTapers(definition, kink);
+            var layout = OmsiRoadPieceLayout.Build(definition, main, Layers(WideWalkStreet), Spline(320));
+            var what = side + ", " + angle + "°, kink " + kink + "°";
+            Assert.IsTrue(layout.IsBuilt, what + ": " + string.Join(Environment.NewLine, layout.Errors));
+            AssertValidPolygons(layout);
+            var sidewalk = (side == OmsiRoadPieceSide.Right ? main.RightSide : main.LeftSide).Single(layer => layer.Kind == OmsiLayerKind.Sidewalk);
+            var outerT = side == OmsiRoadPieceSide.Right ? sidewalk.Right : sidewalk.Left;
+            Assert.AreEqual(2, layout.Corners.Count(corner => corner.Kind == OmsiRoadPieceCornerKind.Taper), what);
+            foreach (var taper in layout.Corners)
+            {
+                Assert.AreEqual(kink, taper.KinkDegrees, 1e-6, what);
+                var round = layout.Shapes.Single(shape => shape.Part == OmsiRoadPieceShapePart.RoundCorner && shape.LayerIndex == sidewalk.Index &&
+                                                          shape.Upstream == taper.Upstream);
+                var away = taper.Upstream ? -1.0 : 1.0;
+                var width = Math.Abs(outerT - taper.Curve[0].T);
+                var cut = OuterEdgeCut(round, sidewalk, outerT);
+                Assert.AreEqual(taper.MainStation + away * width * Math.Tan(kink * Math.PI / 180.0 / 2.0), cut, 1e-3, what + ": the outer edge leaves the main road at the mitre");
+            }
+            AssertParallelsBeginAtTheMitre(layout, main, Layers(WideWalkStreet), side, what);
+        }
+
+        /// <summary>
+        /// Round a taper in a curve of 150 m, on its inner and its outer side, the outlines stay simple and every parallel begins where the
+        /// sidewalk's outer edge leaves the main road (ADR 106, review H1).
+        /// </summary>
+        [TestCase(150.0, 35.0, OmsiRoadPieceSide.Right)]
+        [TestCase(150.0, 40.0, OmsiRoadPieceSide.Left)]
+        [TestCase(150.0, 140.0, OmsiRoadPieceSide.Right)]
+        [TestCase(150.0, 145.0, OmsiRoadPieceSide.Left)]
+        [TestCase(-150.0, 35.0, OmsiRoadPieceSide.Right)]
+        [TestCase(-150.0, 40.0, OmsiRoadPieceSide.Left)]
+        [TestCase(-150.0, 140.0, OmsiRoadPieceSide.Right)]
+        [TestCase(-150.0, 145.0, OmsiRoadPieceSide.Left)]
+        public void RoundATaperInACurveTheSidewalksParallelsBeginAtTheMitre(double radius, double angle, OmsiRoadPieceSide side)
+        {
+            foreach (var mainProfile in new[] { WideWalkStreet, WiderWalkStreet })
+            {
+                var main = Layers(mainProfile);
+                var layout = OmsiRoadPieceLayout.Build(Piece(0, 300, 150, side, angle), main, Layers(WideWalkStreet), Spline(320, radius));
+                var what = mainProfile + ", R " + radius + ", " + side + ", " + angle + "°";
+                Assert.IsTrue(layout.IsBuilt, what + ": " + string.Join(Environment.NewLine, layout.Errors));
+                AssertValidPolygons(layout);
+                AssertParallelsBeginAtTheMitre(layout, main, Layers(WideWalkStreet), side, what);
+            }
+        }
+
+        /// <summary>
+        /// A very narrow sidewalk (0.5 m; narrower bands are no sidewalk but details) round a taper: its mitre is 4 cm long, with a taper
+        /// chosen with a long flare (kink 1.9°) under a centimetre, so the generator's thinning drops the own mitre of the line at the
+        /// sidewalk's inner edge right after the lead point. The outlines stay simple and every parallel begins at the mitre (ADR 106,
+        /// review H2). <paramref name="kink"/> 0 leaves the corners to the layout (a taper only at the acute corner).
+        /// </summary>
+        [TestCase(30.0, OmsiRoadPieceSide.Right, 0.0)]
+        [TestCase(150.0, OmsiRoadPieceSide.Left, 0.0)]
+        [TestCase(60.0, OmsiRoadPieceSide.Right, 1.9)]
+        [TestCase(120.0, OmsiRoadPieceSide.Left, 1.9)]
+        public void RoundATaperAVeryNarrowSidewalksParallelsBeginAtTheMitre(double angle, OmsiRoadPieceSide side, double kink)
+        {
+            var main = OmsiCrossSectionLayers.Classify(NarrowWalkStreet(0.5), @"Splines\Test\Road.sli", false);
+            var definition = NarrowWalkPiece(angle, side, kink);
+            var layout = OmsiRoadPieceLayout.Build(definition, main, Layers(WideWalkStreet), Spline(definition.EndStation + 20.0));
+            var what = side + ", " + angle + "°, kink " + kink + "°";
+            Assert.IsTrue(layout.IsBuilt, what + ": " + string.Join(Environment.NewLine, layout.Errors));
+            AssertValidPolygons(layout);
+            AssertParallelsBeginAtTheMitre(layout, main, Layers(WideWalkStreet), side, what);
+            if (kink <= 0.0)
+                return;
+            var sidewalk = (side == OmsiRoadPieceSide.Right ? main.RightSide : main.LeftSide).Single(layer => layer.Kind == OmsiLayerKind.Sidewalk);
+            var innerT = side == OmsiRoadPieceSide.Right ? sidewalk.Left : sidewalk.Right;
+            foreach (var round in layout.Shapes.Where(shape => shape.Part == OmsiRoadPieceShapePart.RoundCorner && shape.LayerIndex == sidewalk.Index))
+            {
+                var line = round.Parallel(innerT, 0.0, sidewalk.Height, sidewalk.Height).Points;
+                var gap = Math.Sqrt((line[1].X - line[0].X) * (line[1].X - line[0].X) + (line[1].Y - line[0].Y) * (line[1].Y - line[0].Y));
+                Assert.Less(gap, 0.01, what + ": the inner line's own mitre lies within the generator's merge distance of the lead point");
+            }
+        }
+
+        /// <summary>The piece for the very narrow sidewalks: with a chosen taper's long flare (<paramref name="kink"/> above 0) a longer piece.</summary>
+        internal static OmsiRoadPieceDefinition NarrowWalkPiece(double angle, OmsiRoadPieceSide side, double kink)
+        {
+            if (kink <= 0.0)
+                return Piece(0, 300, 150, side, angle);
+            var definition = Piece(0, 400, 200, side, angle);
+            ChooseTapers(definition, kink);
+            return definition;
         }
 
         [Test]
@@ -309,7 +613,8 @@ namespace OmsiMapEditor.Tests
             var kink = Math.Abs(Angle(corner.Headings[0] - main)) * 180.0 / Math.PI;
             Assert.AreEqual(corner.KinkDegrees, kink, 1e-6);
             Assert.Greater(kink, 1.0, "the taper kinks off the main edge");
-            Assert.Less(kink, 15.0, "the kink is small");
+            // The auto flare of at most 15 m gives an 11-m side road atan(5.5 / 15) = 20.1°.
+            Assert.Less(kink, 22.0, "the kink is small");
             var last = 0;
             while (last + 1 < corner.Curve.Count && Math.Abs(Angle(corner.Headings[last + 1] - corner.Headings[0])) < 1e-9)
                 last++;

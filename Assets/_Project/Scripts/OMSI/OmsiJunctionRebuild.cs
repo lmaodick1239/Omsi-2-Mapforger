@@ -410,7 +410,7 @@ namespace OmsiMapEditor.OMSI
                 }
                 if (joined[index] == null)
                     continue;
-                var lead = Lead(index, joined[index], port);
+                var lead = Lead(summary, index, joined[index], port);
                 if (lead == null)
                 {
                     turn.Problem = "The road at point " + (index + 1) + " ends too near the junction to be led to its point.";
@@ -425,9 +425,9 @@ namespace OmsiMapEditor.OMSI
         /// Plans leading the road on a connection point to where the point moves: cut at the first place along it that lies
         /// at least 5 m beyond the new point, ahead along its heading, and lets the piece bend no tighter than
         /// <see cref="BendRadiusMeters"/>; failing that within <see cref="LeadReachMeters"/>, the gentlest such place. Null
-        /// when the road ends before any.
+        /// when the road ends before any. Also leads the side road of a road piece to its moved port (ADR 106, G1).
         /// </summary>
-        private OmsiJunctionRoadLead Lead(int arm, OmsiSplineEnd end, OmsiJunctionPort port)
+        internal static OmsiJunctionRoadLead Lead(OmsiMapSummary summary, int arm, OmsiSplineEnd end, OmsiJunctionPort port)
         {
             var spline = end.Spline;
             var chain = OmsiSplineChain.Around(summary, end.Tile, spline, LeadReachMeters);

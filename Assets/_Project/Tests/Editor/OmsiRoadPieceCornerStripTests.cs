@@ -329,5 +329,214 @@ namespace OmsiMapEditor.Tests
                 }
             }
         }
+
+        /// <summary>
+        /// Round a taper (under 45°) the bands of a sidewalk begin where the spline's band is cut, at the mitre of its outer edge, so no
+        /// gap or overlap opens there and no warning says they start elsewhere; the piece is sound and its ends match the spline, also on
+        /// sidewalks of 3 m and 4.9 m whose outlines crossed themselves before the mitre (ADR 106, acute angles on wide sidewalks).
+        /// </summary>
+        [TestCase(25.0, OmsiRoadPieceSide.Right)]
+        [TestCase(35.0, OmsiRoadPieceSide.Left)]
+        [TestCase(150.0, OmsiRoadPieceSide.Right)]
+        [TestCase(140.0, OmsiRoadPieceSide.Left)]
+        public void RoundATaperTheSidewalksBandsBeginWhereTheSplineIsCut(double angle, OmsiRoadPieceSide side)
+        {
+            foreach (var main in new[] { OmsiRoadPieceLayoutTests.Street, OmsiRoadPieceLayoutTests.WideWalkStreet, OmsiRoadPieceLayoutTests.WiderWalkStreet })
+            {
+                var piece = Make(main, OmsiRoadPieceLayoutTests.WideWalkStreet, OmsiRoadPieceLayoutTests.Piece(0, 300, 150, side, angle),
+                    Chained(OmsiRoadPieceLayoutTests.Spline(320), 12.75));
+                var name = Name(piece);
+                Assert.IsTrue(piece.Model.Layout.Corners.Any(corner => corner.Kind == OmsiRoadPieceCornerKind.Taper), name);
+                Assert.IsFalse(piece.Model.Warnings.Any(warning => warning.Contains("the spline is cut at")), name + ": " + string.Join("\n", piece.Model.Warnings));
+                AssertSoundMeshes(piece.Model, name);
+                AssertSeams(piece);
+            }
+        }
+
+        /// <summary>
+        /// Round a taper the bands of each layer begin where the spline's band is cut, and every vertex there has the v the spline has
+        /// there: the lines with a lead point, those with their own mitre and the outer edge alike, so the paving shows no seam across the
+        /// cut (ADR 106, acute angles on wide sidewalks, review S1).
+        /// </summary>
+        [TestCase(30.0, OmsiRoadPieceSide.Right)]
+        [TestCase(30.0, OmsiRoadPieceSide.Left)]
+        [TestCase(40.0, OmsiRoadPieceSide.Right)]
+        [TestCase(150.0, OmsiRoadPieceSide.Right)]
+        [TestCase(150.0, OmsiRoadPieceSide.Left)]
+        [TestCase(140.0, OmsiRoadPieceSide.Left)]
+        public void RoundATaperTheBandsHaveTheSplinesVWhereItIsCut(double angle, OmsiRoadPieceSide side)
+        {
+            foreach (var main in new[] { OmsiRoadPieceLayoutTests.WideWalkStreet, OmsiRoadPieceLayoutTests.WiderWalkStreet })
+            {
+                var piece = Make(main, OmsiRoadPieceLayoutTests.WideWalkStreet, OmsiRoadPieceLayoutTests.Piece(0, 300, 150, side, angle),
+                    Chained(OmsiRoadPieceLayoutTests.Spline(320), 12.75));
+                Assert.AreEqual(1, AssertTaperCutsMatchTheSplinesV(piece, Name(piece)), Name(piece));
+            }
+        }
+
+        /// <summary>
+        /// As <see cref="RoundATaperTheBandsHaveTheSplinesVWhereItIsCut"/> on a main road in a curve of 150 m either way, on sidewalks of
+        /// 3 m and 4.9 m: the cut and the spline's v there follow the curve. Where the main road turns towards the side road the narrowest
+        /// angle that builds is about 35°, so those cases take 40° and 140°.
+        /// </summary>
+        [TestCase(35.0, OmsiRoadPieceSide.Right, 150.0)]
+        [TestCase(35.0, OmsiRoadPieceSide.Left, 150.0)]
+        [TestCase(145.0, OmsiRoadPieceSide.Right, 150.0)]
+        [TestCase(145.0, OmsiRoadPieceSide.Left, 150.0)]
+        [TestCase(35.0, OmsiRoadPieceSide.Right, -150.0)]
+        [TestCase(35.0, OmsiRoadPieceSide.Left, -150.0)]
+        [TestCase(145.0, OmsiRoadPieceSide.Right, -150.0)]
+        [TestCase(145.0, OmsiRoadPieceSide.Left, -150.0)]
+        public void RoundATaperInACurveTheBandsHaveTheSplinesVWhereItIsCut(double angle, OmsiRoadPieceSide side, double radius)
+        {
+            foreach (var main in new[] { OmsiRoadPieceLayoutTests.WideWalkStreet, OmsiRoadPieceLayoutTests.WiderWalkStreet })
+            {
+                var piece = Make(main, OmsiRoadPieceLayoutTests.WideWalkStreet, OmsiRoadPieceLayoutTests.Piece(0, 300, 150, side, angle),
+                    Chained(OmsiRoadPieceLayoutTests.Spline(320, radius), 12.75));
+                var name = Name(piece) + ", R " + Number(radius) + " m";
+                Assert.IsFalse(piece.Model.Warnings.Any(warning => warning.Contains("the spline is cut at")), name + ": " + string.Join("\n", piece.Model.Warnings));
+                AssertSoundMeshes(piece.Model, name);
+                AssertSeams(piece);
+                Assert.AreEqual(1, AssertTaperCutsMatchTheSplinesV(piece, name), name);
+            }
+        }
+
+        /// <summary>
+        /// A taper chosen in the piece (or with -pieceCorner) at a corner of 60° or 120° with a short flare kinks off the main road by 30° to
+        /// 60°, its mitre then up to 0.58 times the sidewalk's width long: the piece builds, its meshes are sound, its ends match the spline
+        /// and the bands have the spline's v at the cut (ADR 106, review S2).
+        /// </summary>
+        [TestCase(60.0, OmsiRoadPieceSide.Right, 30.0)]
+        [TestCase(60.0, OmsiRoadPieceSide.Left, 45.0)]
+        [TestCase(120.0, OmsiRoadPieceSide.Right, 60.0)]
+        [TestCase(120.0, OmsiRoadPieceSide.Left, 60.0)]
+        public void AChosenTaperWithAShortFlareBuildsWithTheSplinesVAtTheCut(double angle, OmsiRoadPieceSide side, double kink)
+        {
+            var definition = OmsiRoadPieceLayoutTests.Piece(0, 300, 150, side, angle);
+            OmsiRoadPieceLayoutTests.ChooseTapers(definition, kink);
+            var piece = Make(OmsiRoadPieceLayoutTests.WideWalkStreet, OmsiRoadPieceLayoutTests.WideWalkStreet, definition, Chained(OmsiRoadPieceLayoutTests.Spline(320), 12.75));
+            var name = Name(piece) + ", kink " + Number(kink) + "°";
+            Assert.IsTrue(piece.Model.Layout.Corners.All(corner => corner.Kind == OmsiRoadPieceCornerKind.Taper && Math.Abs(corner.KinkDegrees - kink) < 1e-6), name);
+            Assert.IsFalse(piece.Model.Warnings.Any(warning => warning.Contains("the spline is cut at")), name + ": " + string.Join("\n", piece.Model.Warnings));
+            AssertSoundMeshes(piece.Model, name);
+            AssertSeams(piece);
+            Assert.AreEqual(2, AssertTaperCutsMatchTheSplinesV(piece, name), name);
+        }
+
+        /// <summary>
+        /// A very narrow sidewalk (0.5 m) round a taper: its mitre is 4 cm long, with a chosen taper's long flare (kink 1.9°) under a
+        /// centimetre, so the band's thinning drops the inner line's own mitre after the lead point; the bands still begin at the cut with
+        /// the spline's v (ADR 106, review H2).
+        /// </summary>
+        [TestCase(30.0, OmsiRoadPieceSide.Right, 0.0)]
+        [TestCase(150.0, OmsiRoadPieceSide.Left, 0.0)]
+        [TestCase(60.0, OmsiRoadPieceSide.Right, 1.9)]
+        [TestCase(120.0, OmsiRoadPieceSide.Left, 1.9)]
+        public void RoundATaperAVeryNarrowSidewalkKeepsTheSplinesVAtTheCut(double angle, OmsiRoadPieceSide side, double kink)
+        {
+            var definition = OmsiRoadPieceLayoutTests.NarrowWalkPiece(angle, side, kink);
+            var piece = MakeRaw(OmsiRoadPieceLayoutTests.NarrowWalkStreet(0.5), Sli(OmsiRoadPieceLayoutTests.WideWalkStreet), definition,
+                Chained(OmsiRoadPieceLayoutTests.Spline(definition.EndStation + 20.0), 12.75));
+            var name = "0.5 m sidewalks " + side + " " + Number(angle) + "°, kink " + Number(kink) + "°";
+            Assert.IsFalse(piece.Model.Warnings.Any(warning => warning.Contains("the spline is cut at")), name + ": " + string.Join("\n", piece.Model.Warnings));
+            AssertSoundMeshes(piece.Model, name);
+            AssertSeams(piece);
+            Assert.AreEqual(kink > 0.0 ? 2 : 1, AssertTaperCutsMatchTheSplinesV(piece, name), name);
+        }
+
+        /// <summary>
+        /// The vertices of the model's surfaces lying flat, as <see cref="ModelVertices"/>: faces such as the one along a corner's outer
+        /// edge count v along themselves, not along the main road.
+        /// </summary>
+        private static List<Vertex> FlatModelVertices(OmsiRoadPieceModel model)
+        {
+            var frame = model.Layout.Frame;
+            var result = new List<Vertex>();
+            foreach (var mesh in model.Meshes)
+            {
+                var flat = new HashSet<int>();
+                for (var index = 0; index < mesh.Triangles.Count; index += 3)
+                {
+                    double[] P(int vertex) => new[] { mesh.Positions[vertex * 3], mesh.Positions[vertex * 3 + 1], mesh.Positions[vertex * 3 + 2] };
+                    var a = P(mesh.Triangles[index]);
+                    var b = P(mesh.Triangles[index + 1]);
+                    var c = P(mesh.Triangles[index + 2]);
+                    double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+                    double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                    if (Math.Abs(ny) > 0.5 * Math.Sqrt(nx * nx + ny * ny + nz * nz))
+                        for (var k = 0; k < 3; k++)
+                            flat.Add(mesh.Triangles[index + k]);
+                }
+                foreach (var index in flat)
+                {
+                    frame.ToTile(mesh.Positions[index * 3], mesh.Positions[index * 3 + 2], out var x, out var y);
+                    result.Add(new Vertex
+                    {
+                        X = x, Y = y, H = mesh.Positions[index * 3 + 1] + frame.OriginHeight, U = mesh.Uvs[index * 2], V = mesh.Uvs[index * 2 + 1], Texture = mesh.Texture
+                    });
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// For each taper of the piece: every vertex of the model's flat surfaces on the main road's cross-section where the sidewalk's bands begin (the
+        /// spline's cut) has the v the whole spline has there in its texture, interpolated across by the vertex's place; at least one of them
+        /// lies between the spline's own vertices, so the bands' lines are checked, not only the spline-drawn band. Returns the tapers checked.
+        /// </summary>
+        private static int AssertTaperCutsMatchTheSplinesV(Case piece, string name)
+        {
+            var layout = piece.Model.Layout;
+            var model = FlatModelVertices(piece.Model);
+            var profile = piece.MainProfile;
+            var sideLayers = SideLayers(piece);
+            var mainLayers = OmsiCrossSectionLayers.Classify(profile, OmsiRoadTypeStore.Read(piece.MainBytes ?? Sli(piece.Main)), piece.Spline.IsMirrored,
+                piece.Definition.MainKinds);
+            var sigma = piece.Definition.Mouths[0].Side == OmsiRoadPieceSide.Right ? 1.0 : -1.0;
+            var tapers = 0;
+            foreach (var taper in layout.Corners.Where(corner => corner.Kind == OmsiRoadPieceCornerKind.Taper))
+            {
+                var round = layout.Shapes.Single(shape => shape.Part == OmsiRoadPieceShapePart.RoundCorner && !shape.IsLine && shape.Upstream == taper.Upstream);
+                var layer = mainLayers.ByIndex(round.LayerIndex);
+                var partner = sideLayers.ByIndex(round.PartnerLayerIndex);
+                var up = taper.Upstream;
+                // The outer edge begins at its own mitre, where the spline's band is cut.
+                var outerEdge = round.Parallel(sigma > 0 ? layer.Right : layer.Left, up == sigma > 0 ? partner.Right : partner.Left, layer.Height, partner.Height);
+                var cut = outerEdge.Points[0].S;
+                var what = name + (up ? " upstream" : " downstream") + " at " + Number(cut) + " m";
+                var distance = layout.Frame.StartDistance + cut;
+                var section = OmsiRoadPieceGenerator.Section(piece.Spline, distance, piece.Spline.LengthMeters);
+                OmsiMapGeometry.GetLocalFrameAt(section, 0.0, out var centre, out var heading);
+                double Along(Vertex vertex) => (vertex.X - centre.X) * Math.Sin(heading) + (vertex.Y - centre.Y) * Math.Cos(heading);
+                double Across(Vertex vertex) => (vertex.X - centre.X) * Math.Cos(heading) - (vertex.Y - centre.Y) * Math.Sin(heading);
+                var spline = SplineVertices(section, profile).Where(vertex => Math.Abs(Along(vertex)) < 1e-6).ToList();
+                var onCut = model.Where(vertex => Math.Abs(Along(vertex)) < 1e-5).ToList();
+                Assert.IsNotEmpty(spline, what);
+                var between = 0;
+                foreach (var vertex in onCut)
+                {
+                    var same = spline.Where(other => other.Texture == vertex.Texture).OrderBy(other => Across(other)).ToList();
+                    if (same.Count == 0)
+                        continue;
+                    var across = Across(vertex);
+                    var below = same.LastOrDefault(other => Across(other) <= across + 1e-6);
+                    var above = same.FirstOrDefault(other => Across(other) >= across - 1e-6);
+                    double expected;
+                    if (below.Texture == null || above.Texture == null)
+                        expected = (below.Texture == null ? above : below).V;
+                    else if (Math.Abs(Across(above) - Across(below)) < 1e-6)
+                        expected = below.V;
+                    else
+                        expected = below.V + (above.V - below.V) * (across - Across(below)) / (Across(above) - Across(below));
+                    if (!same.Any(other => Math.Abs(Across(other) - across) < 1e-3))
+                        between++;
+                    Assert.IsTrue(SameV(vertex.V, expected), what + string.Format(CultureInfo.InvariantCulture,
+                        ": a vertex {0:0.###} m across in {1} has v {2:0.####}, the spline {3:0.####}", across, vertex.Texture, vertex.V, expected));
+                }
+                Assert.Greater(between, 0, what + ": no vertex of the bands lies on the cut between the spline's vertices");
+                tapers++;
+            }
+            return tapers;
+        }
     }
 }

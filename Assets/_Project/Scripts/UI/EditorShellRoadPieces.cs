@@ -50,6 +50,8 @@ namespace OmsiMapEditor.UI
         {
             pieceTeeKey = null;
             pieceTeePlan = null;
+            pieceReshape = null;
+            pieceLimits = null;
             pieceDefinitions.Clear();
             pieceViews.Clear();
         }
@@ -459,6 +461,7 @@ namespace OmsiMapEditor.UI
                 }, Loc.T("roadpiece.step.layer_kind", ("id", selectedObject.Id)));
                 Debug.Log("Piece: " + statusLabel?.text);
             }
+            RunPieceAngleArgument(args);
             RunPieceHistoryArguments(args);
         }
 
