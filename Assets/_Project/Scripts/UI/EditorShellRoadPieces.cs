@@ -52,6 +52,7 @@ namespace OmsiMapEditor.UI
             pieceTeePlan = null;
             pieceReshape = null;
             pieceLimits = null;
+            pieceStationLimits = null;
             pieceDefinitions.Clear();
             pieceViews.Clear();
         }
@@ -462,6 +463,7 @@ namespace OmsiMapEditor.UI
                 Debug.Log("Piece: " + statusLabel?.text);
             }
             RunPieceAngleArgument(args);
+            RunPieceStationArgument(args);
             RunPieceHistoryArguments(args);
         }
 

@@ -73,6 +73,7 @@ namespace OmsiMapEditor.UI
             if (pieceReshape != null && IsPieceReshapeCurrent(pieceReshape) && ReferenceEquals(pieceReshape.Piece, item))
                 return pieceReshape;
             pieceLimits = null;
+            pieceStationLimits = null;
             pieceReshapeWrites = session?.Workspace != null ? session.Workspace.WriteCount : -1;
             pieceReshapeHistory = historyVersion;
             pieceReshape = PrepareReshape(tile, item);
@@ -207,7 +208,7 @@ namespace OmsiMapEditor.UI
                 pieceAngleDrag = null;
                 mapCanvas.ClearRoadPreview();
                 // Released without a turn: nothing is made (no undo step, no cut side road).
-                if (Math.Abs(angle - drag.StartAngle) < 1e-6)
+                if (mapCanvas.ArmGrabbed && !mapCanvas.ArmDragMoved || Math.Abs(angle - drag.StartAngle) < 1e-6)
                 {
                     SetStatusT("roadpiece.angle.keeps", ("id", drag.Reshape.Piece.Id), ("angle", drag.StartAngle));
                     return;
@@ -250,44 +251,7 @@ namespace OmsiMapEditor.UI
             if (watch.ElapsedMilliseconds > 100)
                 Debug.Log("Junction piece angle preview: planned in " + watch.ElapsedMilliseconds + " ms.");
             drag.LastShown = angle;
-            var size = currentSummary.TileSizeMeters;
-            var tile = reshape.Tile;
-            var accent = new List<OmsiMapPoint[]>();
-            var layout = plan.Layout;
-            if (layout?.MouthSurface != null)
-            {
-                var ring = new List<OmsiMapPoint>();
-                // The layout's points are in the object's frame (as the port helper has them): turned with the object, put at its place.
-                foreach (var point in layout.MouthSurface.Points)
-                    ring.Add(OmsiRoadPieceReshape.PieceToWorld(point, tile, reshape.Piece, size));
-                if (ring.Count > 0)
-                {
-                    ring.Add(ring[0]);
-                    accent.Add(ring.ToArray());
-                }
-            }
-            if (plan.Port != null)
-                accent.Add(new[] { drag.Pivot, plan.Port.Position });
-            var pieces = new List<OmsiMapPoint[]>();
-            var issues = new List<OmsiRoadIssue>();
-            if (plan.Lead != null)
-            {
-                issues.AddRange(plan.Lead.Piece.Issues);
-                foreach (var piece in plan.Lead.Piece.Pieces)
-                {
-                    var count = Math.Max(2, (int)Math.Ceiling(piece.LengthMeters / 2.0));
-                    var points = new OmsiMapPoint[count + 1];
-                    for (var step = 0; step <= count; step++)
-                    {
-                        piece.PointAt(piece.LengthMeters * step / count, out var pointX, out var pointY, out _);
-                        points[step] = new OmsiMapPoint(pointX, pointY);
-                    }
-                    pieces.Add(points);
-                }
-            }
-            // The lead is drawn first (it replaces the accent lines), then the outline and the axis on top.
-            mapCanvas.SetRoadPreview(pieces, !plan.HasErrors, issues, null, null);
-            mapCanvas.SetRoadPreviewAccent(accent);
+            DrawPieceReshapePreview(reshape, plan);
             // Back at the angle the piece has: nothing would change, the side road stays as it is.
             if (plan.IsUnchanged)
             {
@@ -308,6 +272,53 @@ namespace OmsiMapEditor.UI
                 ToneStatus(StatusTone.Warning);
         }
 
+        /// <summary>
+        /// Draws what a plan of the mouth would make: the outline of the mouth and the arm axis in the selection colour, at the place the plan
+        /// puts the object (<see cref="OmsiRoadPieceReshapePlan.ToWorld"/>; the same place as the placed one while the station stays), and the
+        /// piece leading the side road to the new port.
+        /// </summary>
+        private void DrawPieceReshapePreview(OmsiRoadPieceReshape reshape, OmsiRoadPieceReshapePlan plan)
+        {
+            var size = currentSummary.TileSizeMeters;
+            var tile = reshape.Tile;
+            var accent = new List<OmsiMapPoint[]>();
+            var layout = plan.Layout;
+            if (layout?.MouthSurface != null)
+            {
+                var ring = new List<OmsiMapPoint>();
+                // The layout's points are in the object's frame (as the port helper has them): turned with the object, put at its (new) place.
+                foreach (var point in layout.MouthSurface.Points)
+                    ring.Add(plan.ToWorld(point));
+                if (ring.Count > 0)
+                {
+                    ring.Add(ring[0]);
+                    accent.Add(ring.ToArray());
+                }
+            }
+            if (plan.Port != null)
+                accent.Add(new[] { OmsiMapGeometry.TileLocalToWorld(tile.X, tile.Y, plan.LocalX, plan.LocalY, size), plan.Port.Position });
+            var pieces = new List<OmsiMapPoint[]>();
+            var issues = new List<OmsiRoadIssue>();
+            if (plan.Lead != null)
+            {
+                issues.AddRange(plan.Lead.Piece.Issues);
+                foreach (var piece in plan.Lead.Piece.Pieces)
+                {
+                    var count = Math.Max(2, (int)Math.Ceiling(piece.LengthMeters / 2.0));
+                    var points = new OmsiMapPoint[count + 1];
+                    for (var step = 0; step <= count; step++)
+                    {
+                        piece.PointAt(piece.LengthMeters * step / count, out var pointX, out var pointY, out _);
+                        points[step] = new OmsiMapPoint(pointX, pointY);
+                    }
+                    pieces.Add(points);
+                }
+            }
+            // The lead is drawn first (it replaces the accent lines), then the outline and the axis on top.
+            mapCanvas.SetRoadPreview(pieces, !plan.HasErrors, issues, null, null);
+            mapCanvas.SetRoadPreviewAccent(accent);
+        }
+
         /// <summary>Esc or a lost pointer: the drag ends, nothing changes. False when no angle drag was running.</summary>
         private bool CancelPieceAngleDrag()
         {
@@ -319,7 +330,7 @@ namespace OmsiMapEditor.UI
             }
             var drag = pieceAngleDrag;
             if (drag == null)
-                return false;
+                return CancelPieceStationDrag();
             drag.Active = false;
             pieceAngleDrag = null;
             mapCanvas?.ClearRoadPreview();
@@ -336,8 +347,19 @@ namespace OmsiMapEditor.UI
         /// </summary>
         private void ApplyPieceAngle(OmsiTileSummary tile, OmsiObjectRecord item, OmsiRoadPieceReshape reshape, double angle)
         {
+            ApplyPieceReshape(tile, item, reshape, null, angle);
+        }
+
+        /// <summary>
+        /// Changes the angle or the station of a road piece's mouth (ADR 106, G1 and G2; one at a time here, the plan takes both) and leads its
+        /// side road to the moved port, as one undo step. The messages are those of the angle (<c>roadpiece.angle.*</c>) or of the station
+        /// (<c>roadpiece.station.*</c>).
+        /// </summary>
+        private void ApplyPieceReshape(OmsiTileSummary tile, OmsiObjectRecord item, OmsiRoadPieceReshape reshape, double? station, double? angle)
+        {
             if (currentSummary == null || item == null || tile == null)
                 return;
+            var byStation = station.HasValue;
             if (!CanEditObjects || !CanEdit)
             {
                 SetStatus(ReadOnlyMessage("readonly.action.edit_it"));
@@ -355,7 +377,7 @@ namespace OmsiMapEditor.UI
                     var wantedId = item.Id;
                     if (!FindPieceAgain(wantedId, out var foundTile, out var foundItem))
                     {
-                        SetStatusT("roadpiece.angle.gone", ("id", wantedId));
+                        SetStatusT(byStation ? "roadpiece.station.gone" : "roadpiece.angle.gone", ("id", wantedId)); // i18n:keys
                         ToneStatus(StatusTone.Warning);
                         return;
                     }
@@ -366,19 +388,25 @@ namespace OmsiMapEditor.UI
             }
             if (reshape == null)
                 return;
-            var plan = reshape.Plan(null, angle);
+            var plan = reshape.Plan(station, angle);
             if (plan.IsUnchanged)
             {
-                SetStatusT("roadpiece.angle.keeps", ("id", item.Id), ("angle", reshape.AngleDegrees));
+                SetStatusT(byStation ? "roadpiece.station.keeps" : "roadpiece.angle.keeps", ("id", item.Id), byStation ? ("station", (object)reshape.Station) : ("angle", reshape.AngleDegrees)); // i18n:keys
                 return;
             }
             if (plan.HasErrors)
             {
                 var reason = ReshapeProblemText(plan.ProblemKind, plan.ProblemDetail, plan.Problem);
-                if (plan.ProblemKind == OmsiRoadPieceReshapeProblem.CannotLayOut && reshape.AngleLimits() is OmsiRoadPieceAngleLimits limits)
-                    reason = angle < limits.MinimumDegrees ? Loc.T("roadpiece.angle.limit_min", ("limit", limits.MinimumDegrees))
-                        : angle > limits.MaximumDegrees ? Loc.T("roadpiece.angle.limit_max", ("limit", limits.MaximumDegrees)) : reason;
-                SetStatusT("roadpiece.angle.refused", ("id", item.Id), ("reason", reason));
+                if (plan.ProblemKind == OmsiRoadPieceReshapeProblem.CannotLayOut)
+                {
+                    if (byStation && reshape.StationLimits() is OmsiRoadPieceStationLimits stationLimits)
+                        reason = station.Value < stationLimits.MinimumStation ? Loc.T("roadpiece.station.limit_min", ("limit", stationLimits.MinimumStation))
+                            : station.Value > stationLimits.MaximumStation ? Loc.T("roadpiece.station.limit_max", ("limit", stationLimits.MaximumStation)) : reason;
+                    else if (!byStation && reshape.AngleLimits() is OmsiRoadPieceAngleLimits limits)
+                        reason = angle.Value < limits.MinimumDegrees ? Loc.T("roadpiece.angle.limit_min", ("limit", limits.MinimumDegrees))
+                            : angle.Value > limits.MaximumDegrees ? Loc.T("roadpiece.angle.limit_max", ("limit", limits.MaximumDegrees)) : reason;
+                }
+                SetStatusT(byStation ? "roadpiece.station.refused" : "roadpiece.angle.refused", ("id", item.Id), ("reason", reason)); // i18n:keys
                 RenderInspector();
                 ToneStatus(StatusTone.Error);
                 return;
@@ -400,17 +428,19 @@ namespace OmsiMapEditor.UI
             if (!result.Succeeded)
             {
                 if (result.IsUnchanged)
-                    SetStatusT("roadpiece.angle.keeps", ("id", item.Id), ("angle", reshape.AngleDegrees));
+                    SetStatusT(byStation ? "roadpiece.station.keeps" : "roadpiece.angle.keeps", ("id", item.Id), byStation ? ("station", (object)reshape.Station) : ("angle", reshape.AngleDegrees)); // i18n:keys
                 else if (result.References.Count > 0)
-                    SetStatusT("roadpiece.angle.stays_roads", ("id", item.Id), ("references", DescribeReferences(result.References)));
+                    SetStatusT(byStation ? "roadpiece.station.stays_roads" : "roadpiece.angle.stays_roads", ("id", item.Id), ("references", DescribeReferences(result.References))); // i18n:keys
                 else if (result.Blockers.Count > 0)
                     SetStatusT("roadpiece.status.blocked", ("id", item.Id), ("reasons", string.Join("; ", result.Blockers)));
                 else
-                    SetStatusT("roadpiece.angle.refused", ("id", item.Id), ("reason", result.Problem ?? string.Empty));
+                    SetStatusT(byStation ? "roadpiece.station.refused" : "roadpiece.angle.refused", ("id", item.Id), ("reason", result.Problem ?? string.Empty)); // i18n:keys
                 RenderInspector();
                 ToneStatus(StatusTone.Warning);
                 return;
             }
+            var stationBefore = reshape.Station;
+            var angleBefore = reshape.AngleDegrees;
             ForgetPiecePlans();
             RememberMadeObject(OmsiObjectOutlineCatalog.InstallationRootOfMap(currentSummary.RootPath), result.Written);
             foreach (var step in result.Steps)
@@ -419,11 +449,15 @@ namespace OmsiMapEditor.UI
             roadPorts = null;
             // The piece has a new object file, which the outlines made when the map opened do not have: without its outline the map draws no selection frame.
             EnsureOutline(item.AssetPath);
-            PushSteps(new List<object>(result.Steps), Loc.T("roadpiece.step.angle", ("id", item.Id)));
+            PushSteps(new List<object>(result.Steps), Loc.T(byStation ? "roadpiece.step.station" : "roadpiece.step.angle", ("id", item.Id))); // i18n:keys
             var notes = new List<string>(plan.Warnings);
             notes.AddRange(result.Warnings);
-            SetStatusT("roadpiece.angle.changed", ("id", item.Id), ("from", reshape.AngleDegrees), ("to", plan.AngleDegrees), ("hasSide", plan.Lead != null ? "yes" : "no"),
-                ("cut", plan.CutMeters), ("hasWarning", notes.Count > 0 ? "yes" : "no"), ("warning", notes.Count > 0 ? notes[0] : string.Empty));
+            if (byStation)
+                SetStatusT("roadpiece.station.changed", ("id", item.Id), ("from", stationBefore), ("to", plan.Station), ("hasSide", plan.Lead != null ? "yes" : "no"),
+                    ("cut", plan.CutMeters), ("hasWarning", notes.Count > 0 ? "yes" : "no"), ("warning", notes.Count > 0 ? notes[0] : string.Empty));
+            else
+                SetStatusT("roadpiece.angle.changed", ("id", item.Id), ("from", angleBefore), ("to", plan.AngleDegrees), ("hasSide", plan.Lead != null ? "yes" : "no"),
+                    ("cut", plan.CutMeters), ("hasWarning", notes.Count > 0 ? "yes" : "no"), ("warning", notes.Count > 0 ? notes[0] : string.Empty));
             if (notes.Count > 0)
                 ToneStatus(StatusTone.Warning);
         }
@@ -456,7 +490,8 @@ namespace OmsiMapEditor.UI
                 case OmsiRoadPieceReshapeProblem.NoMouth: return Loc.T("roadpiece.problem.no_mouth");
                 case OmsiRoadPieceReshapeProblem.ProfileMissing: return Loc.T("roadpiece.profile_missing", ("path", detail));
                 case OmsiRoadPieceReshapeProblem.AngleOutOfRange: return Loc.T("roadpiece.angle.problem.out_of_range", ("angle", detail));
-                case OmsiRoadPieceReshapeProblem.StationNotSupported: return Loc.T("roadpiece.angle.problem.station");
+                case OmsiRoadPieceReshapeProblem.StationOutOfRange: return Loc.T("roadpiece.station.problem.out_of_range", ("station", detail));
+                case OmsiRoadPieceReshapeProblem.TileChange: return Loc.T("roadpiece.station.problem.tile_change", ("tile", detail));
                 case OmsiRoadPieceReshapeProblem.CannotLayOut: return Loc.T("roadpiece.problem.cannot_lay_out", ("detail", detail));
                 case OmsiRoadPieceReshapeProblem.CannotBuild: return Loc.T("roadpiece.angle.problem.cannot_build", ("detail", detail));
                 case OmsiRoadPieceReshapeProblem.SideRoadTooShort: return Loc.T("roadpiece.angle.problem.side_short");

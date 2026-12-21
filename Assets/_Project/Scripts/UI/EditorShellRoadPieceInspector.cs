@@ -290,6 +290,7 @@ namespace OmsiMapEditor.UI
                 }
                 AddPieceNote(body, Loc.T("roadpiece.fixed_note"), true);
                 AddPieceAngle(body, tile, item, mouth.AngleDegrees, canEdit);
+                AddPieceStation(body, tile, item, mouth.Station, canEdit);
 
                 var corners = UpperLabel("roadpiece.corners");
                 corners.AddToClassList("inspector-section-heading");

@@ -419,12 +419,14 @@ namespace OmsiMapEditor.Tests
             AssertSame(before, session);
         }
 
-        [TestCase(60.0, 45.0)]
-        [TestCase(90.0, 120.0)]
+        // Since G2 the insertion leaves up to 8 m past the corners (2 m before), so a 60° piece now reaches 45° and a 90° piece 120°: the angles
+        // asked for lie farther out, still beyond what the piece's length allows.
+        [TestCase(60.0, 40.0)]
+        [TestCase(90.0, 140.0)]
         [TestCase(45.0, 30.0)]
         public void AnAngleWhoseCornersNeedMoreRoadThanThePieceHasIsRefusedAndTheLimitsSayWhereItStops(double from, double to)
         {
-            // The piece keeps its length on the main road (G1), and the insertion makes it only as long as its corners need.
+            // The piece keeps its length on the main road (G1), and the insertion makes it only as long as its corners and the reserve need.
             var session = OpenProject();
             var summary = session.Read();
             var piece = Insert(session, summary, from).Piece;
@@ -602,21 +604,6 @@ namespace OmsiMapEditor.Tests
             Assert.AreEqual(70.0, next.AngleDegrees, 1e-9);
             Assert.IsTrue(session.ReshapeRoadPiece(summary, next, next.Plan(null, 75.0), "Test").Succeeded);
             AssertPortsMet(summary, piece);
-        }
-
-        [Test]
-        public void MovingTheMouthAlongTheRoadIsNotPartOfThisStepYet()
-        {
-            var session = OpenProject();
-            var summary = session.Read();
-            var piece = Insert(session, summary, 60.0).Piece;
-            var reshape = Prepare(summary, piece);
-
-            var plan = reshape.Plan(reshape.Station + 1.0, 70.0);
-            var same = reshape.Plan(reshape.Station, 70.0);
-
-            Assert.AreEqual(OmsiRoadPieceReshapeProblem.StationNotSupported, plan.ProblemKind);
-            Assert.IsTrue(same.CanApply, same.Problem);
         }
 
         [Test]
@@ -1166,7 +1153,7 @@ namespace OmsiMapEditor.Tests
         [TestCase(30.0)]
         public void HowLongTheAngleLimitsTakeOnALongPiece(double angle)
         {
-            // An acute insertion makes a long piece (30°: 65 m) whose limits span far: the coarse search with halving needs far fewer layouts
+            // An acute insertion makes a long piece (30°: 77 m) whose limits span far: the guided search needs far fewer layouts
             // than whole degrees, and finds the same limits to within the precision.
             var session = OpenProject();
             var summary = session.Read();
@@ -1189,7 +1176,7 @@ namespace OmsiMapEditor.Tests
             Assert.AreEqual(byDegree.MaximumDegrees, limits.MaximumDegrees, OmsiRoadPieceReshape.AngleLimitPrecision + 1e-9);
             Assert.Less(coarseLayouts, byDegreeLayouts);
             Console.WriteLine("Angle limits of a " + angle.ToString("0") + "° piece (" + (fine.Stored.EndStation - fine.Stored.StartStation).ToString("0.0") + " m): " +
-                              limits.MinimumDegrees.ToString("0.0") + "°–" + limits.MaximumDegrees.ToString("0.0") + "°, in steps of 5° " + coarseLayouts + " layouts " +
+                              limits.MinimumDegrees.ToString("0.0") + "°–" + limits.MaximumDegrees.ToString("0.0") + "°, guided " + coarseLayouts + " layouts " +
                               coarseTime.ToString("0.0") + " ms, by whole degrees " + byDegreeLayouts + " layouts " + byDegreeTime.ToString("0.0") + " ms");
         }
     }
