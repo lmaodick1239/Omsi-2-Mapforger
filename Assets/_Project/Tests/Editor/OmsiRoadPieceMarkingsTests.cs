@@ -742,11 +742,18 @@ namespace OmsiMapEditor.Tests
             // and ended with it at the corners; it now runs across the mouth (BesideACyclePathTheEdgeLineRunsAcrossTheMouthUnlessItIsCut),
             // and it no longer lifts the shoulder's corner 2 cm to its own height there (4 vertices of the asphalt, only their height).
             // Only those two meshes changed; 742d1e5 wrote 38dd28f41440f5ffff9007b21924fbd8e0ce768db954b2f63b9b034c09e24ebc.
+            // And except "a2": its downstream corner is a taper (35°), where the sidewalk's outer edge now leaves the main road mitred and
+            // all its bands begin there, at the spline's cut, with the spline's v (RoundATaperAWideSidewalksOuterEdgeLeavesTheMainRoadMitred,
+            // RoundATaperTheBandsHaveTheSplinesVWhereItIsCut); before, they began 0.166 m before the cut with a warning. Only the sidewalk's
+            // mesh changed, with as many vertices and triangles; 742d1e5 wrote ec9c671bac7f976d068a71a06cba799ac0877846614b9436c122b5ba4af0d988.
+            // And since the auto flare stops at 15 m (owner, 19.12.2026), a2's taper beside its 7-m side carriageway widens over 15 m
+            // instead of 21 m, kinking off by atan(3.5 / 15) = 13.1° instead of 9.5° (TheAutoTaperFlareIsThreeSideWidthsAtMostFifteenMetres);
+            // the mitred sidewalk alone wrote 1bbf8ac9f7c6f4ab598a2e1166167ec2c85dcaafd8dd4ae464f17b58a66194f1.
             var expected = new Dictionary<string, string>
             {
                 ["a1right"] = "8ce4ff27e5aa46a37205e729a9f70fa66207703c0f970c417e8e179b8bf0301c",
                 ["a1left"] = "8778e85f446eed1f07c7106afc85698673ce6b84b57a8a0904bb13ec2217451c",
-                ["a2"] = "ec9c671bac7f976d068a71a06cba799ac0877846614b9436c122b5ba4af0d988",
+                ["a2"] = "87cc21c5c3d841a07054fa04248dd08510a0dbb1abeee98ab0f94724a17432f6",
                 ["a3left"] = "0f41225be2f4b8b66c5b0e074751ed77db175f344b690d7531bbecfee99c48fa",
                 ["crossing"] = "131908e456f30cab12ae25726e55a3e7363987a28be7dc8e20b620c76282ea07",
                 ["curve135"] = "707fcfa8d5211e6fa74c4b87b00cac97d9cb97c5faa908e0aae2c8493754a107"

@@ -171,14 +171,7 @@ namespace OmsiMapEditor.OMSI
                 model.Errors.Add("The side road's layers were classified " + (sideLayers.Mirrored ? "mirrored" : "unmirrored") + ", the mouth says otherwise.");
             if (model.Errors.Count > 0)
                 return model;
-            var mainHalfCant = mainProfile.HalfCantWidth ?? OmsiSplineRecord.DefaultHalfCantWidth;
-            var sideHalfCant = sideProfile.HalfCantWidth ?? OmsiSplineRecord.DefaultHalfCantWidth;
-            // The layout takes a layer's height across it as the strips draw it (a crossing's sloped sidewalk, ADR 106 M1.9), as the model does.
-            var mainShown = mainSpline.IsMirrored ? mainProfile.Mirrored() : mainProfile;
-            var mainOwners = Builder.SurfaceOwners(mainShown, mainLayers, Builder.Owners(mainShown, mainLayers),
-                definition.Mouths.Count > 0 ? definition.Mouths[0] : null);
-            var layout = OmsiRoadPieceLayout.Build(definition, mainLayers, sideLayers, mainSpline, sideSpline, mainHalfCant, sideHalfCant,
-                (layer, t) => Builder.ProfileHeightOf(mainShown, mainOwners, layer, t));
+            var layout = LayOut(definition, mainProfile, mainLayers, sideProfile, sideLayers, mainSpline, sideSpline, out var mainShown);
             model.Layout = layout;
             model.MainShown = mainShown;
             model.SideShown = definition.Mouths.Count > 0 && definition.Mouths[0].Mirrored ? sideProfile.Mirrored() : sideProfile;
@@ -215,6 +208,52 @@ namespace OmsiMapEditor.OMSI
             model.Definition = written;
             model.Generated = builder.Write(friendlyName, written, paths.Paths);
             return model;
+        }
+
+        /// <summary>
+        /// Only the layout of a piece (outline, corners, arm and port), exactly as <see cref="Build(OmsiRoadPieceDefinition, byte[], byte[], OmsiSplineRecord, OmsiSplineRecord, string, ICollection{string}, Func{string, byte[]}, uint?)"/>
+        /// lays it out before it builds any mesh: for a preview while a handle is dragged (ADR 106, G1), where a full build is too slow.
+        /// A read-only definition gets an error, as the full build gives it.
+        /// </summary>
+        public static OmsiRoadPieceLayout LayOut(OmsiRoadPieceDefinition definition, byte[] mainSli, byte[] sideSli, OmsiSplineRecord mainSpline,
+            OmsiSplineRecord sideSpline = null)
+        {
+            if (definition == null)
+                throw new ArgumentNullException(nameof(definition));
+            if (mainSli == null)
+                throw new ArgumentNullException(nameof(mainSli));
+            if (sideSli == null)
+                throw new ArgumentNullException(nameof(sideSli));
+            if (mainSpline == null)
+                throw new ArgumentNullException(nameof(mainSpline));
+            if (definition.Mouths.Count == 0)
+                throw new ArgumentException("The piece has no mouth.", nameof(definition));
+            if (definition.IsReadOnly)
+            {
+                var refused = new OmsiRoadPieceLayout();
+                refused.Errors.Add("The piece was made by a newer version of OMSI MapWorks; it is not made again.");
+                return refused;
+            }
+            var mouth = definition.Mouths[0];
+            var mainProfile = OmsiSplineProfile.Parse(mainSli, definition.ProfilePath ?? string.Empty);
+            var sideProfile = OmsiSplineProfile.Parse(sideSli, mouth.ProfilePath ?? string.Empty);
+            var mainLayers = OmsiCrossSectionLayers.Classify(mainProfile, OmsiRoadTypeStore.Read(mainSli), mainSpline.IsMirrored, definition.MainKinds);
+            var sideLayers = OmsiCrossSectionLayers.Classify(sideProfile, OmsiRoadTypeStore.Read(sideSli), mouth.Mirrored, definition.SideKinds);
+            return LayOut(definition, mainProfile, mainLayers, sideProfile, sideLayers, mainSpline, sideSpline, out _);
+        }
+
+        private static OmsiRoadPieceLayout LayOut(OmsiRoadPieceDefinition definition, OmsiSplineProfile mainProfile, OmsiCrossSectionLayers mainLayers,
+            OmsiSplineProfile sideProfile, OmsiCrossSectionLayers sideLayers, OmsiSplineRecord mainSpline, OmsiSplineRecord sideSpline, out OmsiSplineProfile mainShown)
+        {
+            var mainHalfCant = mainProfile.HalfCantWidth ?? OmsiSplineRecord.DefaultHalfCantWidth;
+            var sideHalfCant = sideProfile.HalfCantWidth ?? OmsiSplineRecord.DefaultHalfCantWidth;
+            // The layout takes a layer's height across it as the strips draw it (a crossing's sloped sidewalk, ADR 106 M1.9), as the model does.
+            var shown = mainSpline.IsMirrored ? mainProfile.Mirrored() : mainProfile;
+            var mainOwners = Builder.SurfaceOwners(shown, mainLayers, Builder.Owners(shown, mainLayers),
+                definition.Mouths.Count > 0 ? definition.Mouths[0] : null);
+            mainShown = shown;
+            return OmsiRoadPieceLayout.Build(definition, mainLayers, sideLayers, mainSpline, sideSpline, mainHalfCant, sideHalfCant,
+                (layer, t) => Builder.ProfileHeightOf(shown, mainOwners, layer, t));
         }
 
         /// <summary>
@@ -879,7 +918,8 @@ namespace OmsiMapEditor.OMSI
                 }
                 if (cut.HasValue && lines > 0)
                 {
-                    // The spline draws the layer up to the cut; the bands begin at the corner's start, which must be the same station.
+                    // The spline draws the layer up to the cut; the bands begin at the corner's start (at a taper where the layer's outer
+                    // edge leaves the main road), which must be the same station.
                     var start = shape.Parallel(mainParts[0].Near.X, sideNearT * sigma, layer.Height, partner.Height).Points[0].S;
                     if (Math.Abs(start - cut.Value) > 1e-3)
                         model.Warnings.Add(name + " round the " + corner + " corner starts at " + start.ToString("0.###", CultureInfo.InvariantCulture) + " m, the spline is cut at " +
@@ -926,7 +966,7 @@ namespace OmsiMapEditor.OMSI
                         }
                     }
                 }
-                var result = new OmsiRoadPieceParallelLine { KerbLength = line.KerbLength };
+                var result = new OmsiRoadPieceParallelLine { KerbLength = line.KerbLength, KerbStart = line.KerbStart };
                 foreach (var index in keep)
                 {
                     result.Points.Add(points[index]);
@@ -939,7 +979,8 @@ namespace OmsiMapEditor.OMSI
             private double MainV(OmsiSplineTexture texture, double vPerMeter, OmsiRoadPieceParallelLine line, double share)
             {
                 // The kerb line runs from the corner's start towards the mouth on the upstream corner, away from it on the downstream one.
-                var first = line.Points[0].S;
+                // Before the start (a taper's mitre, share below 0) s is the point's station on the main road itself, as the spline's v there.
+                var first = line.KerbStart ?? line.Points[0].S;
                 var forward = mouth.Station >= first ? 1.0 : -1.0;
                 var s = first + forward * share * line.KerbLength;
                 if (texture.ScaleByLength)

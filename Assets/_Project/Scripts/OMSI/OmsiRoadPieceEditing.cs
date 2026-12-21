@@ -192,18 +192,46 @@ namespace OmsiMapEditor.OMSI
                 result.ProblemDetail = exception.Message;
                 return result;
             }
-            result.Edited = edited;
-            var errors = edited.Validate();
-            if (errors.Count > 0)
-            {
-                result.Problem = string.Join(" ", errors);
-                result.ProblemKind = OmsiRoadPieceProblem.Invalid;
-                result.ProblemDetail = result.Problem;
+            if (!Validated(result, edited))
                 return result;
-            }
             var local = Local(Copy(edited));
             if (!local.Mouths[0].ArmLength.HasValue)
                 local.Mouths[0].ArmLength = reference.Layout.Arm.Length;
+            // The file keeps the stations of the spline the piece was cut from; the arm length stays as it was made, unless the user fixed one.
+            if (!BuildEdited(result, stored, edited, local, mainSli, sideSli, readFile, friendlyName))
+                return result;
+
+            // The port: where the side road starts and how it leaves, in the piece's frame; the object stays where it stands.
+            var before = reference.Layout.Arm;
+            var after = result.Model.Layout.Arm;
+            var dx = after.Port.X - before.Port.X;
+            var dy = after.Port.Y - before.Port.Y;
+            var dh = after.Port.H - before.Port.H;
+            result.PortShiftMeters = Math.Sqrt(dx * dx + dy * dy + dh * dh);
+            result.PortTurnDegrees = Math.Abs(OmsiRoadPlanner.Normalize((after.PortHeadingRadians - before.PortHeadingRadians) * 180.0 / Math.PI));
+            return result;
+        }
+
+        /// <summary>Sets <paramref name="edited"/> on the result and checks it; false with the findings as the problem when it is not valid.</summary>
+        internal static bool Validated(OmsiRoadPieceEdit result, OmsiRoadPieceDefinition edited)
+        {
+            result.Edited = edited;
+            var errors = edited.Validate();
+            if (errors.Count == 0)
+                return true;
+            result.Problem = string.Join(" ", errors);
+            result.ProblemKind = OmsiRoadPieceProblem.Invalid;
+            result.ProblemDetail = result.Problem;
+            return false;
+        }
+
+        /// <summary>
+        /// Builds the edited piece from <paramref name="local"/> (<see cref="Local"/> of a copy of <paramref name="edited"/>, its arm length as
+        /// the caller wants it) and keeps the stations of the stored piece in its file; false with the build's errors as the problem.
+        /// </summary>
+        internal static bool BuildEdited(OmsiRoadPieceEdit result, OmsiRoadPieceDefinition stored, OmsiRoadPieceDefinition edited, OmsiRoadPieceDefinition local,
+            byte[] mainSli, byte[] sideSli, Func<string, byte[]> readFile, string friendlyName)
+        {
             var model = Build(local, mainSli, sideSli, readFile, friendlyName, AsKept(edited, stored));
             result.Model = model;
             if (!model.IsBuilt)
@@ -211,25 +239,30 @@ namespace OmsiMapEditor.OMSI
                 result.Problem = string.Join(" ", model.Errors);
                 result.ProblemKind = OmsiRoadPieceProblem.Invalid;
                 result.ProblemDetail = result.Problem;
-                return result;
+                return false;
             }
+            KeepStations(model, stored);
+            return true;
+        }
 
-            // The port: where the side road starts and how it leaves, in the piece's frame; the object stays where it stands.
-            var before = reference.Layout.Arm;
-            var after = model.Layout.Arm;
-            var dx = after.Port.X - before.Port.X;
-            var dy = after.Port.Y - before.Port.Y;
-            var dh = after.Port.H - before.Port.H;
-            result.PortShiftMeters = Math.Sqrt(dx * dx + dy * dy + dh * dh);
-            result.PortTurnDegrees = Math.Abs(OmsiRoadPlanner.Normalize((after.PortHeadingRadians - before.PortHeadingRadians) * 180.0 / Math.PI));
-
-            // The file keeps the stations of the spline the piece was cut from; the arm length stays as it was made, unless the user fixed one.
+        /// <summary>The file of a piece made again keeps the stations of the spline the piece was cut from.</summary>
+        private static void KeepStations(OmsiRoadPieceModel model, OmsiRoadPieceDefinition stored)
+        {
             var final = OmsiRoadPieceDefinition.Parse(model.Generated.Sco);
             final.StartStation = stored.StartStation;
             final.EndStation = stored.EndStation;
             model.Generated.Sco = final.WriteInto(model.Generated.Sco);
             model.Definition = final;
-            return result;
+        }
+
+        /// <summary>
+        /// Only the layout of a definition as a section of its own (<see cref="Local"/>), without building the piece: outline, corners, arm and
+        /// port, for a preview (ADR 106, G1). The definition itself is not changed.
+        /// </summary>
+        internal static OmsiRoadPieceLayout LayOut(OmsiRoadPieceDefinition definition, byte[] mainSli, byte[] sideSli)
+        {
+            var local = Local(Copy(definition));
+            return OmsiRoadPieceGenerator.LayOut(local, mainSli, sideSli, MainSpline(local));
         }
 
         /// <summary>
@@ -267,12 +300,7 @@ namespace OmsiMapEditor.OMSI
                 result.ProblemDetail = string.Join(" ", model.Errors);
                 return result;
             }
-            // The file keeps the stations of the spline the piece was cut from.
-            var final = OmsiRoadPieceDefinition.Parse(model.Generated.Sco);
-            final.StartStation = stored.StartStation;
-            final.EndStation = stored.EndStation;
-            model.Generated.Sco = final.WriteInto(model.Generated.Sco);
-            model.Definition = final;
+            KeepStations(model, stored);
             return result;
         }
 
@@ -289,7 +317,7 @@ namespace OmsiMapEditor.OMSI
         /// Whether a stored piece can be built at all: not read-only, with a mouth and both profiles in the installation; else the
         /// problem is set on <paramref name="result"/>.
         /// </summary>
-        private static bool CanBuild(OmsiRoadPieceDefinition stored, Func<string, byte[]> readFile, OmsiRoadPieceEdit result, out byte[] mainSli, out byte[] sideSli)
+        internal static bool CanBuild(OmsiRoadPieceDefinition stored, Func<string, byte[]> readFile, OmsiRoadPieceEdit result, out byte[] mainSli, out byte[] sideSli)
         {
             mainSli = sideSli = null;
             if (stored.IsReadOnly)
@@ -343,7 +371,7 @@ namespace OmsiMapEditor.OMSI
         }
 
         /// <summary>The definition for a section of its own: stations from 0 to the piece's length, the mouth's station unchanged (it counts from the start).</summary>
-        private static OmsiRoadPieceDefinition Local(OmsiRoadPieceDefinition definition)
+        internal static OmsiRoadPieceDefinition Local(OmsiRoadPieceDefinition definition)
         {
             var length = definition.Length;
             definition.StartStation = 0.0;
