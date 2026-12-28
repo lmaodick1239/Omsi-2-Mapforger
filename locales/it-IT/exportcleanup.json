@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "Eliminare le vecchie versioni degli oggetti?",
+  "export.cleanup.text": "Cartelle con vecchie versioni di oggetti creati in {folder}: {count} ({size} in totale, fino a {freed} liberati sul disco). Nessun file di questo progetto, nessuna mappa dell'installazione, nessuna esportazione né la cronologia di annullamento le nomina. L'eliminazione non si può annullare. I progetti con lo stesso nome altrove non vengono controllati.",
+  "export.cleanup.more": "... e altre {count}",
+  "export.cleanup.keep": "Mantieni",
+  "export.cleanup.delete": "Elimina",
+  "export.cleanup.status.deleted": "Vecchie cartelle di oggetti eliminate: {count}, fino a {freed} liberati{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "Impossibile cercare le vecchie versioni degli oggetti: {reason}"
+}

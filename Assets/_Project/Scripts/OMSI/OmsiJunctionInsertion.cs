@@ -418,8 +418,24 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The planned road's heading at the crossing.</summary>
         public double HeadingDegrees { get; internal set; }
 
-        /// <summary>The planned road's height at the crossing less the existing road's height there, in metres.</summary>
+        /// <summary>The planned road's height at the crossing less the existing road's height on its centre line there, in metres.</summary>
         public double HeightDifference { get; internal set; }
+
+        /// <summary>Whether the roads meet at this height difference (<see cref="OmsiRoadJunctions.HeightVerdictOf"/>).</summary>
+        public OmsiJunctionHeightVerdict HeightVerdict => OmsiRoadJunctions.HeightVerdictOf(HeightDifference);
+    }
+
+    /// <summary>Whether two roads meeting at a height difference get a junction (owner, 27 November 2026; ADR 106).</summary>
+    public enum OmsiJunctionHeightVerdict
+    {
+        /// <summary>Under <see cref="OmsiRoadJunctions.WarnHeightMeters"/>: joined.</summary>
+        Joins,
+
+        /// <summary>From <see cref="OmsiRoadJunctions.WarnHeightMeters"/> to under <see cref="OmsiRoadJunctions.NoJunctionHeightMeters"/>: joined, with a warning; the new road is led to the main road's height.</summary>
+        JoinsWithWarning,
+
+        /// <summary>From <see cref="OmsiRoadJunctions.NoJunctionHeightMeters"/> on: the road passes over or under, no junction.</summary>
+        PassesOverOrUnder
     }
 
     /// <summary>
@@ -429,8 +445,20 @@ namespace OmsiMapEditor.OMSI
     /// </summary>
     public static class OmsiRoadJunctions
     {
-        /// <summary>From this vertical separation on, two roads pass over or under each other and get no junction.</summary>
-        public const double NoJunctionHeightMeters = 3.0;
+        /// <summary>From this height difference on two roads get no junction: one passes over or under the other.</summary>
+        public const double NoJunctionHeightMeters = OmsiRoadPieceLayout.RefusedHeightDifference;
+
+        /// <summary>From this height difference on a junction is made with a warning.</summary>
+        public const double WarnHeightMeters = OmsiRoadPieceLayout.WarnedHeightDifference;
+
+        /// <summary>What a height difference between two roads that meet means for a junction there, for T and X alike.</summary>
+        public static OmsiJunctionHeightVerdict HeightVerdictOf(double heightDifference)
+        {
+            var size = Math.Abs(heightDifference);
+            if (double.IsNaN(size) || size >= NoJunctionHeightMeters)
+                return OmsiJunctionHeightVerdict.PassesOverOrUnder;
+            return size >= WarnHeightMeters ? OmsiJunctionHeightVerdict.JoinsWithWarning : OmsiJunctionHeightVerdict.Joins;
+        }
 
         /// <summary>
         /// True for a profile with a carriageway at least 3 m wide and a lane for vehicles; not for rails and tram tracks,
@@ -542,15 +570,12 @@ namespace OmsiMapEditor.OMSI
                             var at = a[2] + (b[2] - a[2]) * t;
                             if (at < skip || at > travelled - skip)
                                 continue;
-                            var existingDistance = along - spline.LengthMeters / steps * (1.0 - u);
-                            var planHeight = a[4] + (b[4] - a[4]) * t;
-                            var heightDifference = planHeight - spline.HeightAt(existingDistance);
-                            if (Math.Abs(heightDifference) >= NoJunctionHeightMeters)
-                                continue;
+                            var roadDistance = along - spline.LengthMeters / steps * (1.0 - u);
                             found.Add(new OmsiRoadCrossing
                             {
-                                Road = new OmsiSplinePoint { Tile = tile, Spline = spline, Distance = existingDistance, Offset = 0.0 },
-                                Along = at, HeadingDegrees = a[3] + OmsiRoadPlanner.Normalize(b[3] - a[3]) * t, HeightDifference = heightDifference
+                                Road = new OmsiSplinePoint { Tile = tile, Spline = spline, Distance = roadDistance, Offset = 0.0 },
+                                Along = at, HeadingDegrees = a[3] + OmsiRoadPlanner.Normalize(b[3] - a[3]) * t,
+                                HeightDifference = a[4] + (b[4] - a[4]) * t - spline.HeightAt(roadDistance)
                             });
                         }
                         previous = current;

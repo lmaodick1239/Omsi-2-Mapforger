@@ -924,6 +924,15 @@ namespace OmsiMapEditor.OMSI
         /// <summary>A line at a kerb lies this far from it on the carriageway, as an edge line does.</summary>
         public const double KerbInset = 0.2;
 
+        /// <summary>
+        /// A kerb face leans this far across instead of standing upright: openOMSI fits the terrain to a height field
+        /// built from the profile, and an upright face (two points at the same x) collapses there, so the pavement's
+        /// height leaks over the carriageway as grass spikes at the kerb (ADR 107). openOMSI joins strips whose ends lie
+        /// within 1 cm, so the lean is wider than that; it stays below <see cref="OmsiSplineSurface.MinimumWidth"/>, so the
+        /// editor still reads the face as a kerb.
+        /// </summary>
+        public const double KerbBatterMeters = 0.015;
+
         // Dashes of 3 m with gaps of 6 m, as the guide lines in German towns; long dashes 6 m with gaps of 12 m as on
         // country roads; broad dashes 3 m with gaps of 3 m.
         public const double DashRepeat = 9.0;
@@ -998,26 +1007,30 @@ namespace OmsiMapEditor.OMSI
                     var kerbLeft = type.KerbOn(index, -1);
                     var kerbRight = type.KerbOn(index, 1);
                     if (kerbLeft)
-                        Strip(strips, kerbTexture, x0, RoadHeight, surface.FaceU, RaisedVPerMeter, x0, RaisedHeight, surface.KerbU, RaisedVPerMeter);
+                        Strip(strips, kerbTexture, x0, RoadHeight, surface.FaceU, RaisedVPerMeter, x0 + KerbBatterMeters, RaisedHeight, surface.KerbU, RaisedVPerMeter);
+                    // The level starts and ends where a slanted kerb face reaches it.
+                    var top0 = kerbLeft ? x0 + KerbBatterMeters : x0;
+                    var top1 = kerbRight ? x1 - KerbBatterMeters : x1;
                     if (lane.Texture != null)
                     {
                         // A texture of its own covers the level once across, or each half where kerbs are on both sides.
                         var texture = TextureIndex(lane.Texture);
+                        // The texture repeats as over the whole lane, though the kerb's lean takes a little of it.
                         var middle = kerbLeft && kerbRight ? (x0 + x1) / 2.0 : x1;
-                        Strip(strips, texture, x0, RaisedHeight, AsphaltUStart, ChosenVPerMeter(middle - x0), middle, RaisedHeight, 1.0 - AsphaltUStart, ChosenVPerMeter(middle - x0));
+                        Strip(strips, texture, top0, RaisedHeight, AsphaltUStart, ChosenVPerMeter(middle - x0), Math.Min(middle, top1), RaisedHeight, 1.0 - AsphaltUStart, ChosenVPerMeter(middle - x0));
                         if (middle < x1)
-                            Strip(strips, texture, middle, RaisedHeight, 1.0 - AsphaltUStart, ChosenVPerMeter(x1 - middle), x1, RaisedHeight, AsphaltUStart, ChosenVPerMeter(x1 - middle));
+                            Strip(strips, texture, middle, RaisedHeight, 1.0 - AsphaltUStart, ChosenVPerMeter(x1 - middle), top1, RaisedHeight, AsphaltUStart, ChosenVPerMeter(x1 - middle));
                     }
                     else if (kerbLeft && kerbRight)
                     {
                         var middle = (x0 + x1) / 2.0;
-                        RaisedStrip(strips, kerbTexture, surface, x0, middle, true);
-                        RaisedStrip(strips, kerbTexture, surface, middle, x1, false);
+                        RaisedStrip(strips, kerbTexture, surface, top0, middle, true);
+                        RaisedStrip(strips, kerbTexture, surface, middle, top1, false);
                     }
                     else
-                        RaisedStrip(strips, kerbTexture, surface, x0, x1, kerbLeft);
+                        RaisedStrip(strips, kerbTexture, surface, top0, top1, kerbLeft);
                     if (kerbRight)
-                        Strip(strips, kerbTexture, x1, RaisedHeight, surface.KerbU, RaisedVPerMeter, x1, RoadHeight, surface.FaceU, RaisedVPerMeter);
+                        Strip(strips, kerbTexture, x1 - KerbBatterMeters, RaisedHeight, surface.KerbU, RaisedVPerMeter, x1, RoadHeight, surface.FaceU, RaisedVPerMeter);
                 }
 
                 if (lane.Kind == OmsiRoadLaneKind.Tram)
@@ -1297,6 +1310,17 @@ namespace OmsiMapEditor.OMSI
 
         public bool Deleted => After == null;
 
+        /// <summary>The profile's text before and after, decoded while it is read, such as to see which files undoing or redoing it names.</summary>
+        public IEnumerable<string> Texts()
+        {
+            var states = new List<byte[]>();
+            if (Before != null)
+                states.Add(Before);
+            if (After != null)
+                states.Add(After);
+            return OmsiObjectChange.FileState.DecodeLater(states);
+        }
+
         public void Undo()
         {
             Put(Before);
@@ -1391,6 +1415,62 @@ namespace OmsiMapEditor.OMSI
             var change = new OmsiRoadTypeChange(path, assetPath, before, Compose(installationRoot, type, Path.Combine(Path.GetDirectoryName(path), "texture")));
             change.Redo();
             return change;
+        }
+
+        /// <summary>
+        /// The road types of a project that carry the <see cref="OmsiRoadType.DescriptionPrefix"/> line, as paths relative to the installation,
+        /// by name. Profiles in the folder without that line were not made here and are left out (ADR 101, addendum).
+        /// </summary>
+        public static List<string> ProjectRoadTypes(string installationRoot, string projectName)
+        {
+            if (string.IsNullOrWhiteSpace(installationRoot))
+                throw new ArgumentException("The OMSI installation folder is required.", nameof(installationRoot));
+            var project = OmsiGeneratedObjectStore.SafeName(projectName, "Project");
+            var folder = Path.Combine(installationRoot, Folder, project);
+            var found = new List<string>();
+            if (!Directory.Exists(folder))
+                return found;
+            var files = new List<string>(Directory.GetFiles(folder, "*.sli", SearchOption.TopDirectoryOnly));
+            files.Sort(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
+                if (HasDescription(File.ReadAllBytes(file)))
+                    found.Add(Folder + "\\" + project + "\\" + Path.GetFileName(file));
+            return found;
+        }
+
+        /// <summary>Whether a .sli has the road type's description line before its first block, whether or not the line can be read.</summary>
+        public static bool HasDescription(byte[] sli)
+        {
+            if (sli == null)
+                return false;
+            foreach (var line in OmsiTextFile.Decode(sli).Split('\n'))
+            {
+                var text = line.Trim();
+                if (text.StartsWith(OmsiRoadType.DescriptionPrefix, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (text.StartsWith("[", StringComparison.Ordinal))
+                    break;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Makes ready to write a road type of the builder anew from the description in its own file, with the writer as it is now (ADR 101,
+        /// addendum). Only the textures are put beside it; the .sli is written by <see cref="OmsiRoadTypeRewrite.Apply"/>, and not at all when
+        /// <see cref="OmsiRoadTypeRewrite.IsUnchanged"/>.
+        /// </summary>
+        /// <exception cref="ArgumentException">The path is not under <see cref="Folder"/>.</exception>
+        /// <exception cref="FileNotFoundException">The profile, or a texture the road type needs, is missing.</exception>
+        /// <exception cref="InvalidDataException">The file has no description line that can be read.</exception>
+        public static OmsiRoadTypeRewrite PrepareRewrite(string installationRoot, string assetPath)
+        {
+            var path = MadePath(installationRoot, assetPath);
+            var before = File.ReadAllBytes(path);
+            var type = Read(before);
+            if (type == null)
+                throw new InvalidDataException(assetPath + " has no road type description that can be read.");
+            var after = Compose(installationRoot, type, Path.Combine(Path.GetDirectoryName(path), "texture"));
+            return new OmsiRoadTypeRewrite(path, assetPath, type, before, after);
         }
 
         /// <summary>Deletes a road type the builder made; its textures stay, as other road types share them. Undo writes it back.</summary>

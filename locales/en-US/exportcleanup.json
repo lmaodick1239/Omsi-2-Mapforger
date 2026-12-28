@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "Delete old object versions?",
+  "export.cleanup.text": "Folders of old versions of made objects under {folder}: {count} ({size} in all, up to {freed} freed on the disk). No file of this project, no map of the installation, no export and not the undo history names them. Deleting cannot be undone. Projects of the same name elsewhere are not looked at.",
+  "export.cleanup.more": "... and {count} more",
+  "export.cleanup.keep": "Keep",
+  "export.cleanup.delete": "Delete",
+  "export.cleanup.status.deleted": "Deleted old object folders: {count}, up to {freed} freed{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "Old object versions could not be looked for: {reason}"
+}

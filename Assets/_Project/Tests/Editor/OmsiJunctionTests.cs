@@ -65,6 +65,72 @@ namespace OmsiMapEditor.Tests
         }
 
         [Test]
+        public void ASplineEndOnAConnectionPointKeepsNoEndFaceButAnOpenEndDoes()
+        {
+            var profile = OmsiSplineProfile.Parse(Encoding.ASCII.GetBytes(
+                "[texture]\r\nroad.bmp\r\n[profile]\r\n0\r\n[profilepnt]\r\n-2\r\n0\r\n0\r\n1\r\n[profilepnt]\r\n2\r\n0\r\n1\r\n1\r\n"), @"Splines\road.sli");
+            var tile = new OmsiTileSummary { IsAvailable = true };
+            var item = new OmsiObjectRecord { AssetPath = Junction, Id = 5, LocalX = 100, LocalY = 100, Height = 2, HeadingDegrees = 90 };
+            // Leaves the first point (110, 100) eastwards; its start joins the object (ID 0), its end at 130 is open.
+            var spline = new OmsiSplineRecord { AssetPath = @"Splines\road.sli", Id = 20, LocalX = 110, LocalY = 100, Height = 2, EndHeight = 2, HeadingDegrees = 90, LengthMeters = 20 };
+            tile.Objects.Add(item);
+            tile.Splines.Add(spline);
+            var placements = new[]
+            {
+                new OmsiHolePlacement { AssetPath = item.AssetPath, LocalX = 100, LocalY = 100, HeadingDegrees = 90 }
+            };
+            var tiles = new[] { new System.Collections.Generic.KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>(tile, tile.Splines.ToArray()) };
+
+            var points = OmsiConnectionPoints.Build(placements, tiles, new OmsiJunctionCatalog(installation), 300);
+
+            Assert.IsNotNull(points);
+            Assert.IsTrue(points.Covers(0, 0, 110.0, 100.0));
+            Assert.IsTrue(points.Covers(0, 0, 110.04, 100.0));
+            Assert.IsFalse(points.Covers(0, 0, 130.0, 100.0));
+            Assert.IsFalse(points.Covers(0, 0, 110.2, 100.0));
+
+            var start = !points.Covers(0, 0, 110.0, 100.0);
+            var end = !points.Covers(0, 0, 130.0, 100.0);
+            var meshes = OmsiSplineSurface.Build(spline, profile, true, start, end);
+            var heights = meshes.SelectMany(mesh => Enumerable.Range(0, mesh.VertexCount).Select(vertex => (East: mesh.Positions[vertex * 3], Height: mesh.Positions[vertex * 3 + 1])))
+                .ToList();
+            // Surface at 2 m; an end face reaches 0.5 m below it.
+            Assert.IsFalse(heights.Any(vertex => vertex.East < 111.0 && vertex.Height < 2.0 - 1e-9), "No face at the start on the connection point.");
+            Assert.IsTrue(heights.Any(vertex => vertex.East > 129.0 && Math.Abs(vertex.Height - 1.5) < 1e-9), "The open end keeps its face.");
+
+            // Without the object nearby there are no points at all.
+            Assert.IsNull(OmsiConnectionPoints.Build(Array.Empty<OmsiHolePlacement>(), tiles, new OmsiJunctionCatalog(installation), 300));
+        }
+
+        [TestCase(300.0)]
+        [TestCase(371.9)]
+        public void ASplineEndInTheNextTileLiesOnAConnectionPointOfAnObjectInTheTileBefore(double tileSize)
+        {
+            // The object stands 10 m before the east edge of tile (0, 0), facing east: its first point lies on the edge, at (0, 100) of tile (1, 0).
+            var placements = new[]
+            {
+                new OmsiHolePlacement { AssetPath = Junction, TileX = 0, TileY = 0, LocalX = tileSize - 10.0, LocalY = 100, HeadingDegrees = 90 }
+            };
+            var tile = new OmsiTileSummary { X = 1, Y = 0, IsAvailable = true };
+            var near = new OmsiSplineRecord { AssetPath = @"Splines\road.sli", Id = 20, LocalX = 0, LocalY = 100, Height = 2, EndHeight = 2, HeadingDegrees = 90, LengthMeters = 20 };
+            var tiles = new[] { new System.Collections.Generic.KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>(tile, new[] { near }) };
+
+            var points = OmsiConnectionPoints.Build(placements, tiles, new OmsiJunctionCatalog(installation), tileSize);
+
+            Assert.IsNotNull(points);
+            Assert.IsTrue(points.Covers(1, 0, 0.0, 100.0), "the start in tile (1, 0) lies on the point of the object in tile (0, 0)");
+            Assert.IsTrue(points.Covers(0, 0, tileSize, 100.0), "the same place seen from tile (0, 0)");
+            Assert.IsFalse(points.Covers(1, 0, 20.0, 100.0), "the far end is open");
+            Assert.IsFalse(points.Covers(1, 0, 0.2, 100.0));
+
+            // A spline whose open ends are all far from the object finds no points.
+            var far = new OmsiSplineRecord { AssetPath = @"Splines\road.sli", Id = 21, LocalX = 250, LocalY = 100, Height = 2, EndHeight = 2, HeadingDegrees = 90, LengthMeters = 20 };
+            var farTiles = new[] { new System.Collections.Generic.KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>(tile, new[] { far }) };
+            var farPoints = OmsiConnectionPoints.Build(placements, farTiles, new OmsiJunctionCatalog(installation), tileSize);
+            Assert.IsTrue(farPoints == null || !farPoints.Covers(1, 0, 250.0, 100.0));
+        }
+
+        [Test]
         public void ChecksTellConnectedPointsFromOnesToReviewInvalidAndUnconnected()
         {
             var catalog = new OmsiJunctionCatalog(installation);

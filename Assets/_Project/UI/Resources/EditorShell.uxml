@@ -90,6 +90,7 @@
             <ui:Button name="inspector-menu-item" text="Inspector" class="menu-popup-item" />
             <ui:Button name="satellite-menu-item" text="Satellite and terrain..." class="menu-popup-item" tooltip="Place the map on the Earth and load pictures from the air and terrain heights for its tiles, without any key, as openMapper does." />
             <ui:Button name="road-builder-menu-item" text="Road builder..." class="menu-popup-item" />
+            <ui:Button name="rewrite-road-types-menu-item" text="Rewrite road types..." class="menu-popup-item" tooltip="Write every road type this project made anew with the current writer, and update the roads that use them" />
             <ui:Label class="menu-divider" />
             <ui:Button name="check-map-menu-item" text="Check map..." class="menu-popup-item" />
             <ui:Button name="profiler-menu-item" text="Performance profiler..." class="menu-popup-item" />

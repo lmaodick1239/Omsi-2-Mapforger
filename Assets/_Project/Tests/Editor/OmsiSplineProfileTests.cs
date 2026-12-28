@@ -73,7 +73,7 @@ namespace OmsiMapEditor.Tests
         {
             var profile = OmsiSplineProfile.Parse(Encoding.ASCII.GetBytes(Street), @"Splines\Test\street.sli");
             // Heading 90 runs east; 10 m long, rising 1 m.
-            var spline = new OmsiSplineRecord { LocalX = 100, LocalY = 50, Height = 30, EndHeight = 31, HeadingDegrees = 90, LengthMeters = 10 };
+            var spline = new OmsiSplineRecord { LocalX = 100, LocalY = 50, Height = 30, EndHeight = 31, GradientStartPercent = 10, GradientEndPercent = 10, HeadingDegrees = 90, LengthMeters = 10 };
 
             var meshes = OmsiSplineSurface.Build(spline, profile);
 

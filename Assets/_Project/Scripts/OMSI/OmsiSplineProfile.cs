@@ -158,6 +158,22 @@ namespace OmsiMapEditor.OMSI
             return result;
         }
 
+        /// <summary>The cross-section with only the strips <paramref name="keep"/> takes, by their index; everything else as it is.</summary>
+        internal OmsiSplineProfile WithStrips(Func<int, bool> keep)
+        {
+            var result = new OmsiSplineProfile
+            {
+                EditorOnly = EditorOnly, LineKind = LineKind, LeftEdge = LeftEdge, RightEdge = RightEdge, EdgeHeight = EdgeHeight, HalfCantWidth = HalfCantWidth
+            };
+            result.Textures.AddRange(Textures);
+            for (var index = 0; index < Strips.Count; index++)
+                if (keep(index))
+                    result.Strips.Add(Strips[index]);
+            result.TerrainHoles.AddRange(TerrainHoles);
+            result.Lanes.AddRange(Lanes);
+            return result;
+        }
+
         /// <summary>
         /// The part of the cross-section between two distances right of the spline: strips cut at the bounds, upright
         /// strips within them, and the lanes whose middle lies within them.
@@ -424,6 +440,15 @@ namespace OmsiMapEditor.OMSI
         public static List<OmsiSurfaceMesh> Build(OmsiSplineRecord spline, OmsiSplineProfile profile, bool includeUpright = false,
             bool closeOpenEnds = false)
         {
+            return Build(spline, profile, includeUpright, closeOpenEnds, closeOpenEnds);
+        }
+
+        /// <summary>
+        /// As above, with the end faces chosen per end: an end that lies on an object's connection point (a road piece or junction,
+        /// <see cref="OmsiConnectionPoints"/>) has neighbour ID 0 as well but must stay open, or its face would stand in the object's join plane.
+        /// </summary>
+        public static List<OmsiSurfaceMesh> Build(OmsiSplineRecord spline, OmsiSplineProfile profile, bool includeUpright, bool closeStart, bool closeEnd)
+        {
             if (spline == null)
                 throw new ArgumentNullException(nameof(spline));
             if (profile == null)
@@ -436,6 +461,8 @@ namespace OmsiMapEditor.OMSI
 
             var turn = Math.Abs(spline.RadiusMeters) > 0.001 ? length / Math.Abs(spline.RadiusMeters) : 0.0;
             var steps = Math.Max(1, Math.Min(512, (int)Math.Ceiling(turn / MaximumStepRadians)));
+            var halfCant = HalfCantWidthOf(profile);
+            var stations = StationsOf(spline, steps, halfCant);
             var mirror = spline.IsMirrored ? -1.0 : 1.0;
             // A patchwork chain lays the texture of one slot part by part; the others run as usual.
             var patchwork = OmsiSplinePatchwork.For(profile, spline, steps);
@@ -456,17 +483,17 @@ namespace OmsiMapEditor.OMSI
                     if (Math.Abs(right.X - left.X) < MinimumWidth && (!includeUpright || Math.Abs(right.Height - left.Height) < MinimumWidth))
                         continue;
                     if (patchwork != null && patchwork.Texture == strip.TextureIndex)
-                        AddPatchworkRibbon(mesh, spline, left, right, mirror, patchwork);
+                        AddPatchworkRibbon(mesh, spline, left, right, mirror, patchwork, halfCant);
                     else
-                        AddRibbon(mesh, spline, left, right, mirror, steps, profile.Textures[strip.TextureIndex].ScaleByLength);
+                        AddRibbon(mesh, spline, left, right, mirror, stations, halfCant, profile.Textures[strip.TextureIndex].ScaleByLength);
                 }
             }
 
-            if (closeOpenEnds && profile.LineKind == OmsiSplineLineKind.None)
+            if ((closeStart || closeEnd) && profile.LineKind == OmsiSplineLineKind.None)
             {
-                if (spline.PreviousId == 0)
+                if (closeStart && spline.PreviousId == 0)
                     AddEndFace(meshes, spline, profile, mirror, 0.0);
-                if (spline.NextId == 0)
+                if (closeEnd && spline.NextId == 0)
                     AddEndFace(meshes, spline, profile, mirror, length);
             }
 
@@ -511,6 +538,7 @@ namespace OmsiMapEditor.OMSI
                 return;
             breaks.Sort();
             var floor = lowest - EndFaceDepth;
+            var halfCant = HalfCantWidthOf(profile);
             var offset = spline.ChainOffset ?? 0.0;
             for (var index = 0; index + 1 < breaks.Count; index++)
             {
@@ -551,11 +579,11 @@ namespace OmsiMapEditor.OMSI
                         VPerMeter = chosen.Left.VPerMeter
                     };
                     var scaleByLength = profile.Textures[chosen.Texture].ScaleByLength;
-                    var v = scaleByLength ? distance / spline.LengthMeters * top.VPerMeter * mirror : top.VPerMeter * (distance + offset) * mirror;
+                    var v = scaleByLength ? spline.LengthShare(distance) * top.VPerMeter * mirror : top.VPerMeter * (distance + offset) * mirror;
                     v -= Math.Floor(v);
-                    AddVertex(mesh, spline, Skewed(spline, distance, x * mirror), x * mirror, top, v);
+                    AddVertex(mesh, spline, Skewed(spline, distance, x * mirror), x * mirror, top, halfCant, v);
                     var bottom = new OmsiProfilePoint { X = x, Height = floor, U = top.U, VPerMeter = top.VPerMeter };
-                    AddVertex(mesh, spline, Skewed(spline, distance, x * mirror), x * mirror, bottom, v);
+                    AddVertex(mesh, spline, Skewed(spline, distance, x * mirror), x * mirror, bottom, halfCant, v);
                 }
                 // Four vertices: top and bottom at each of the two edges; both faces are drawn, so the winding does not matter.
                 mesh.Triangles.AddRange(new[] { first, first + 1, first + 2, first + 2, first + 1, first + 3 });
@@ -579,12 +607,13 @@ namespace OmsiMapEditor.OMSI
             if (profile.TerrainHoles.Count == 0 || !(length > 0.0) || double.IsInfinity(length))
                 return mesh;
             var turn = Math.Abs(spline.RadiusMeters) > 0.001 ? length / Math.Abs(spline.RadiusMeters) : 0.0;
-            var steps = Math.Max(1, Math.Min(512, (int)Math.Ceiling(turn / MaximumStepRadians)));
+            var halfCant = HalfCantWidthOf(profile);
+            var steps = StationsOf(spline, Math.Max(1, Math.Min(512, (int)Math.Ceiling(turn / MaximumStepRadians))), halfCant);
             var mirror = spline.IsMirrored ? -1.0 : 1.0;
             foreach (var hole in profile.TerrainHoles)
                 for (var point = 0; point + 1 < hole.Count; point++)
                     if (Math.Abs(hole[point + 1] - hole[point]) >= MinimumWidth)
-                        AddRibbon(mesh, spline, new OmsiProfilePoint { X = hole[point] }, new OmsiProfilePoint { X = hole[point + 1] }, mirror, steps);
+                        AddRibbon(mesh, spline, new OmsiProfilePoint { X = hole[point] }, new OmsiProfilePoint { X = hole[point + 1] }, mirror, steps, halfCant);
             return mesh;
         }
 
@@ -623,7 +652,8 @@ namespace OmsiMapEditor.OMSI
             }
 
             var turn = Math.Abs(spline.RadiusMeters) > 0.001 ? length / Math.Abs(spline.RadiusMeters) : 0.0;
-            var steps = Math.Max(1, Math.Min(512, (int)Math.Ceiling(turn / MaximumStepRadians)));
+            var halfCant = HalfCantWidthOf(profile);
+            var steps = StationsOf(spline, Math.Max(1, Math.Min(512, (int)Math.Ceiling(turn / MaximumStepRadians))), halfCant);
             // An open end has no face down to the ground, so the terrain reaches under it like under the edges.
             var startTrim = spline.PreviousId == 0 ? insetMeters : 0.0;
             var endTrim = spline.NextId == 0 ? insetMeters : 0.0;
@@ -632,13 +662,22 @@ namespace OmsiMapEditor.OMSI
             foreach (var width in merged)
                 if (width.Value - width.Key - 2.0 * insetMeters >= MinimumWidth)
                     AddRibbon(mesh, spline, new OmsiProfilePoint { X = width.Key + insetMeters }, new OmsiProfilePoint { X = width.Value - insetMeters },
-                        spline.IsMirrored ? -1.0 : 1.0, steps, false, startTrim, endTrim);
+                        spline.IsMirrored ? -1.0 : 1.0, steps, halfCant, false, startTrim, endTrim);
             return mesh;
+        }
+
+        /// <summary>
+        /// The share of a scale-by-length texture at a ribbon's step: step over steps, as OMSI lays it on a whole spline; on a section cut
+        /// from a longer spline the whole spline's share there (<see cref="OmsiSplineRecord.LengthShare"/>).
+        /// </summary>
+        private static double ScaleShare(OmsiSplineRecord spline, int step, int steps)
+        {
+            return spline.ScaleLengthMeters.HasValue ? spline.LengthShare(spline.LengthMeters * step / steps) : (double)step / steps;
         }
 
         /// <summary>One piece of the cross-section swept along the spline as a band of quads.</summary>
         private static void AddRibbon(OmsiSurfaceMesh mesh, OmsiSplineRecord spline, OmsiProfilePoint left, OmsiProfilePoint right,
-            double mirror, int steps, bool scaleByLength = false, double startTrim = 0.0, double endTrim = 0.0)
+            double mirror, int steps, double halfCant, bool scaleByLength = false, double startTrim = 0.0, double endTrim = 0.0)
         {
             var first = mesh.VertexCount;
             var offset = spline.ChainOffset ?? 0.0;
@@ -647,15 +686,13 @@ namespace OmsiMapEditor.OMSI
             for (var step = 0; step <= steps; step++)
             {
                 var nominal = startTrim + (spline.LengthMeters - startTrim - endTrim) * step / steps;
-                var leftAcross = left.X * mirror;
-                var leftDistance = Skewed(spline, nominal, leftAcross);
-                AddVertex(mesh, spline, leftDistance, leftAcross, left,
-                    scaleByLength ? (double)step / steps * left.VPerMeter * mirror : left.VPerMeter * (leftDistance + offset) * mirror - whole);
-
-                var rightAcross = right.X * mirror;
-                var rightDistance = Skewed(spline, nominal, rightAcross);
-                AddVertex(mesh, spline, rightDistance, rightAcross, right,
-                    scaleByLength ? (double)step / steps * right.VPerMeter * mirror : right.VPerMeter * (rightDistance + offset) * mirror - whole);
+                foreach (var point in new[] { left, right })
+                {
+                    var across = point.X * mirror;
+                    var distance = Skewed(spline, nominal, across);
+                    AddVertex(mesh, spline, distance, across, point, halfCant,
+                        scaleByLength ? ScaleShare(spline, step, steps) * point.VPerMeter * mirror : point.VPerMeter * (distance + offset) * mirror - whole);
+                }
             }
             for (var step = 0; step < steps; step++)
             {
@@ -674,7 +711,7 @@ namespace OmsiMapEditor.OMSI
         /// stretch ends and the next begins (a part laid backwards runs its v the other way).
         /// </summary>
         private static void AddPatchworkRibbon(OmsiSurfaceMesh mesh, OmsiSplineRecord spline, OmsiProfilePoint left, OmsiProfilePoint right, double mirror,
-            OmsiSplinePatchwork patchwork)
+            OmsiSplinePatchwork patchwork, double halfCant)
         {
             var stations = patchwork.Stations;
             for (var index = 0; index < stations; index++)
@@ -690,10 +727,11 @@ namespace OmsiMapEditor.OMSI
                     if (part < 0)
                         run = patchwork.PerStretch - run;
                     var v = run / (patchwork.PerStretch * patchwork.Parts) + partStart;
-                    var leftAcross = left.X * mirror;
-                    AddVertex(mesh, spline, Skewed(spline, nominal, leftAcross), leftAcross, left, v * mirror);
-                    var rightAcross = right.X * mirror;
-                    AddVertex(mesh, spline, Skewed(spline, nominal, rightAcross), rightAcross, right, v * mirror);
+                    foreach (var point in new[] { left, right })
+                    {
+                        var across = point.X * mirror;
+                        AddVertex(mesh, spline, Skewed(spline, nominal, across), across, point, halfCant, v * mirror);
+                    }
                 }
                 mesh.Triangles.Add(first);
                 mesh.Triangles.Add(first + 2);
@@ -726,10 +764,74 @@ namespace OmsiMapEditor.OMSI
             return spline.Height + (spline.EndHeight - spline.Height) * share;
         }
 
-        /// <summary>A vertex of a ribbon at a distance along the spline and across it; the height follows the spline's ends linearly.</summary>
-        private static void AddVertex(OmsiSurfaceMesh mesh, OmsiSplineRecord spline, double distance, double across, OmsiProfilePoint point, double v)
+        /// <summary>
+        /// How many stations a ribbon is swept with: the turn steps, and where the height bends (a gradient changing along the spline or a
+        /// [spline_h]) or the cant changes, also one every <see cref="MaximumBendStepRadians"/> of vertical bend and at least one every
+        /// <see cref="MaximumStationMeters"/>, as openOMSI counts them (spline_station_count), so the surface follows its height there.
+        /// Where the turn steps already keep the surface within <see cref="HeightTolerance"/> of its height (a gradient or cant
+        /// that changes only by a trace, as many splines of large maps do), no further stations are added.
+        /// </summary>
+        private static int StationsOf(OmsiSplineRecord spline, int turnSteps, double halfCant)
         {
-            var height = BaseHeightAt(spline, distance);
+            var length = spline.LengthMeters;
+            var bends = (spline.IsSplineH || spline.GradientStartPercent != spline.GradientEndPercent) && ChordError(spline, turnSteps) >= HeightTolerance;
+            // A cant changing along a stretch twists it; between two stations the middle of the edge misses by a quarter of the change.
+            var twist = Math.Abs(spline.CantEndPercent - spline.CantStartPercent) / 100.0 * Math.Max(0.0, halfCant) / turnSteps / 4.0;
+            if (!bends && !(twist >= HeightTolerance))
+                return turnSteps;
+            var steps = Math.Max(turnSteps, (int)Math.Ceiling(length / MaximumStationMeters));
+            if (bends)
+            {
+                // The bend is the change of slope over the spline (rise per metre, about radians for small gradients).
+                var bend = 0.0;
+                var previous = spline.GradientAtPercent(0.0);
+                for (var sample = 1; sample <= 8; sample++)
+                {
+                    var next = spline.GradientAtPercent(length * sample / 8.0);
+                    bend += Math.Abs(next - previous) / 100.0;
+                    previous = next;
+                }
+                steps = Math.Max(steps, (int)Math.Ceiling(bend / MaximumBendStepRadians));
+            }
+            return Math.Max(1, Math.Min(512, steps));
+        }
+
+        /// <summary>How far the centre line's height strays from straight lines between <paramref name="steps"/> even stations, at most.</summary>
+        private static double ChordError(OmsiSplineRecord spline, int steps)
+        {
+            var length = spline.LengthMeters;
+            var error = 0.0;
+            for (var step = 0; step < steps; step++)
+            {
+                double from = length * step / steps, to = length * (step + 1) / steps;
+                double low = spline.HeightAt(from), high = spline.HeightAt(to);
+                for (var sample = 1; sample < 4; sample++)
+                {
+                    var share = sample / 4.0;
+                    error = Math.Max(error, Math.Abs(spline.HeightAt(from + (to - from) * share) - (low + (high - low) * share)));
+                }
+            }
+            return error;
+        }
+
+        /// <summary>How far a drawn surface may stray from its height between stations before more stations are added.</summary>
+        private const double HeightTolerance = 0.01;
+
+        /// <summary>The half cant width a profile tilts over: its own, else the default of a spline without one.</summary>
+        private static double HalfCantWidthOf(OmsiSplineProfile profile)
+            => profile?.HalfCantWidth ?? OmsiSplineRecord.DefaultHalfCantWidth;
+
+        private const double MaximumStationMeters = 10.0;
+        private const double MaximumBendStepRadians = 0.5 * Math.PI / 180.0;
+
+        /// <summary>
+        /// A vertex of a ribbon at a distance along the spline and across it; the height is the spline's surface height there, with its
+        /// gradient and cant as openOMSI draws it (<see cref="OmsiSplineRecord.SurfaceHeightAt"/>), plus the profile height.
+        /// </summary>
+        private static void AddVertex(OmsiSurfaceMesh mesh, OmsiSplineRecord spline, double distance, double across, OmsiProfilePoint point,
+            double halfCant, double v)
+        {
+            var height = spline.SurfaceHeightAt(distance, across, halfCant);
             OmsiMapGeometry.GetLocalFrameAt(spline, distance, out var position, out var heading);
             // The right-hand side of the travel direction: heading 0 runs north, so right is east.
             mesh.Positions.Add(position.X + Math.Cos(heading) * across);

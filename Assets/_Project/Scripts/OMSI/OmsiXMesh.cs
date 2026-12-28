@@ -370,10 +370,33 @@ namespace OmsiMapEditor.OMSI
             public double Number()
             {
                 var token = Next();
-                if (token == null || !double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                if (token == null)
                     throw new InvalidDataException("Expected a number in the .x file but found '" + token + "'.");
+                // Counts and indices are plain digits: the whole number they spell, as the parser reads them. Every other number is parsed
+                // once per file and then looked up, as a model repeats most of its coordinates and parsing is slow under Mono.
+                if (token.Length <= 9)
+                {
+                    var whole = 0;
+                    var index = 0;
+                    for (; index < token.Length; index++)
+                    {
+                        var digit = token[index] - '0';
+                        if (digit < 0 || digit > 9)
+                            break;
+                        whole = whole * 10 + digit;
+                    }
+                    if (index == token.Length && index > 0)
+                        return whole;
+                }
+                if (numbers.TryGetValue(token, out var known))
+                    return known;
+                if (!double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+                    throw new InvalidDataException("Expected a number in the .x file but found '" + token + "'.");
+                numbers.Add(token, value);
                 return value;
             }
+
+            private readonly Dictionary<string, double> numbers = new Dictionary<string, double>(StringComparer.Ordinal);
 
             private string Read()
             {

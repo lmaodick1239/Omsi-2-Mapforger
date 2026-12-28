@@ -119,6 +119,9 @@ namespace OmsiMapEditor.UI
         /// <summary>The object is a junction the editor made (MapWorks): markings, lanes and traffic lights can be edited on it.</summary>
         public bool IsMadeJunction;
 
+        /// <summary>The object is a road piece the editor made (ADR 106): its markings can be edited on it, its lanes and traffic lights cannot yet.</summary>
+        public bool IsRoadPiece;
+
         /// <summary>The object has arms (connection points) the traffic rules tool can give a right of way.</summary>
         public bool HasPriorityArms;
 
@@ -225,7 +228,7 @@ namespace OmsiMapEditor.UI
         private static void AddJunctionTools(List<ContextMenuEntry> entries, ContextMenuState state)
         {
             // Where objects cannot be edited at all the note says so; the tools are not listed there.
-            var junction = state.CanEditObjects && (state.IsMadeJunction || state.HasPriorityArms);
+            var junction = state.CanEditObjects && (state.IsMadeJunction || state.IsRoadPiece || state.HasPriorityArms);
             var head = state.IsHeadOfMadeCrossing && state.CanEdit;
             if (!(junction || head))
                 return;
@@ -234,7 +237,9 @@ namespace OmsiMapEditor.UI
             {
                 // A junction from another map is greyed with the reason, not left out: the tool exists, it just cannot work on this one.
                 var changeReason = state.IsMadeJunction ? (state.CanEdit ? null : ReasonReadOnlyMap) : ReasonForeignJunction;
-                Item(entries, ContextMenuAction.OpenMarkings, "context.markings", null, false, changeReason);
+                // A road piece takes markings; its lanes and lights stay as for a junction from elsewhere until they are made for pieces.
+                Item(entries, ContextMenuAction.OpenMarkings, "context.markings", null, false,
+                    state.IsRoadPiece ? (state.CanEdit ? null : ReasonReadOnlyMap) : changeReason);
                 if (state.HasPriorityArms)
                     Item(entries, ContextMenuAction.OpenTrafficRules, "context.traffic_rules");
                 Item(entries, ContextMenuAction.OpenLanes, "context.lanes", null, false, changeReason);

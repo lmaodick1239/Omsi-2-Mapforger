@@ -21,6 +21,12 @@ namespace OmsiMapEditor.OMSI
         public double AlongSpline;
 
         /// <summary>
+        /// The object's number j in its record: it lies j intervals past the record's start distance, and the record lays it while j times the
+        /// interval does not exceed its range. 0 for a single object.
+        /// </summary>
+        public int Number;
+
+        /// <summary>
         /// The tilt of a row with the tilt flag: the road's frame is turned by this pitch (negative while the road rises, as OMSI's pitch lowers the
         /// front) and bank (negative while the cant lowers the right side). Both are 0 for rows without the flag.
         /// </summary>
@@ -73,10 +79,21 @@ namespace OmsiMapEditor.OMSI
         // Splines by the IDs they name as neighbours, for links recorded on one side only.
         private readonly Dictionary<int, List<int>> namedBy = new Dictionary<int, List<int>>();
 
-        public OmsiSplineAttachmentLayout(OmsiMapSummary summary)
+        private readonly Func<OmsiSplineRecord, double?> halfCantWidthOf;
+
+        // Half cant widths by spline, so the type is looked up once per spline, not once per object.
+        private readonly Dictionary<OmsiSplineRecord, double> halfCantWidths = new Dictionary<OmsiSplineRecord, double>();
+
+        /// <param name="summary">The map whose splines carry the rows.</param>
+        /// <param name="halfCantWidthOf">
+        /// The half cant width of a spline's type (its profile), null where unknown; without it, or where it gives null, OMSI's default of
+        /// <see cref="OmsiSplineRecord.DefaultHalfCantWidth"/> applies (openOMSI half_cant_width_of).
+        /// </param>
+        public OmsiSplineAttachmentLayout(OmsiMapSummary summary, Func<OmsiSplineRecord, double?> halfCantWidthOf = null)
         {
             if (summary == null)
                 throw new ArgumentNullException(nameof(summary));
+            this.halfCantWidthOf = halfCantWidthOf;
             tileSize = summary.TileSizeMeters;
             foreach (var tile in summary.Tiles)
             {
@@ -130,7 +147,11 @@ namespace OmsiMapEditor.OMSI
                     distance = end.End;
                 }
                 if (distance >= -1e-6)
-                    result.Add(PlaceAt(chain, Math.Max(0.0, distance), record));
+                {
+                    var placed = PlaceAt(chain, Math.Max(0.0, distance), record);
+                    placed.Number = number;
+                    result.Add(placed);
+                }
                 if (single)
                     break;
             }
@@ -303,10 +324,12 @@ namespace OmsiMapEditor.OMSI
             OmsiMapGeometry.GetLocalFrameAt(spline, onSpline, out var position, out var heading);
             if (segment.Reversed)
                 heading += Math.PI;
-            var height = spline.Height + (spline.EndHeight - spline.Height) * onSpline / spline.LengthMeters;
-
             // To the right of the direction of travel; a mirrored spline turns its cross-section over.
             var offset = record.LateralOffset * (spline.IsMirrored ? -1.0 : 1.0);
+            // The object stands on the road's surface: the spline's height curve, lowered or raised by the cant within the half cant width.
+            // A chain run against the spline has the spline's right on its left (openOMSI place_upto, SplineCurve::offset_point).
+            var halfCantWidth = HalfCantWidth(spline);
+            var height = spline.SurfaceHeightAt(onSpline, segment.Reversed ? -offset : offset, halfCantWidth);
             var placed = new OmsiPlacedAttachment
             {
                 WorldX = segment.Tile.X * tileSize + position.X + Math.Cos(heading) * offset,
@@ -324,17 +347,20 @@ namespace OmsiMapEditor.OMSI
             var turn = record.HeadingDegrees + (segment.Reversed ? 180.0 : 0.0);
             placed.TurnDegrees = turn;
             placed.PitchDegrees = -Math.Atan(spline.GradientAtPercent(onSpline) / 100.0) * 180.0 / Math.PI;
-            // The cant acts only over the width of the spline type, 10 m where the type is not known (OMSI's default).
-            if (Math.Abs(record.LateralOffset) < HalfCantWidthMeters)
-            {
-                var cant = spline.CantStartPercent + (spline.CantEndPercent - spline.CantStartPercent) * onSpline / spline.LengthMeters;
-                placed.BankDegrees = -Math.Atan(cant / 100.0) * 180.0 / Math.PI;
-            }
+            // The cant acts only over the half cant width of the spline type, 10 m where the type is not known (OMSI's default).
+            if (Math.Abs(record.LateralOffset) < halfCantWidth)
+                placed.BankDegrees = -Math.Atan(spline.CantAtPercent(onSpline) / 100.0) * 180.0 / Math.PI;
             return placed;
         }
 
-        /// <summary>Half the width over which the cant tilts the objects of a row.</summary>
-        private const double HalfCantWidthMeters = 10.0;
+        private double HalfCantWidth(OmsiSplineRecord spline)
+        {
+            if (halfCantWidthOf == null)
+                return OmsiSplineRecord.DefaultHalfCantWidth;
+            if (!halfCantWidths.TryGetValue(spline, out var width))
+                halfCantWidths[spline] = width = halfCantWidthOf(spline) ?? OmsiSplineRecord.DefaultHalfCantWidth;
+            return width;
+        }
 
         private OmsiMapPoint WorldPoint(OmsiTileSummary tile, OmsiSplineRecord spline, double distance)
         {

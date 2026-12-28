@@ -159,8 +159,12 @@ namespace OmsiMapEditor.UI
             OmsiSceneryObject sceneryObject = null;
             try
             {
-                var path = OmsiRelativePath.Resolve(OmsiObjectOutlineCatalog.InstallationRootOfMap(currentSummary.RootPath), assetPath);
-                if (File.Exists(path))
+                var root = OmsiObjectOutlineCatalog.InstallationRootOfMap(currentSummary.RootPath);
+                var written = WrittenMadeObject(root, assetPath);
+                var path = OmsiRelativePath.Resolve(root, assetPath);
+                if (written != null)
+                    sceneryObject = OmsiSceneryObject.Parse(written);
+                else if (File.Exists(path))
                     sceneryObject = OmsiSceneryObject.Parse(File.ReadAllBytes(path));
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is FormatException ||

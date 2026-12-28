@@ -18,12 +18,14 @@ namespace OmsiMapEditor.UI
     internal sealed class MarkingToolOptions : VisualElement
     {
         private const string FavoritesKey = "Mapforge.MarkingFavorites";
+        private const string GiveWayKey = "Mapforge.MarkingGiveWay";
 
         private enum Kind
         {
             Line,
             Area,
-            Arrow
+            Arrow,
+            Point
         }
 
         private enum Tab
@@ -52,7 +54,10 @@ namespace OmsiMapEditor.UI
                 get
                 {
                     if (Kind == Kind.Area)
-                        return Loc.T(OmsiMarkingFillInfo.Of(Fill).Yellow ? "markings.tile.yellow_area" : "markings.tile.restricted_area"); // i18n:keys
+                    {
+                        var fillInfo = OmsiMarkingFillInfo.Of(Fill);
+                        return Loc.T(fillInfo.Solid ? "markings.tile.red_area" : fillInfo.Yellow ? "markings.tile.yellow_area" : "markings.tile.restricted_area"); // i18n:keys
+                    }
                     if (Kind == Kind.Line)
                         return MarkingTexts.StyleName(Style);
                     var info = OmsiMarkingArrowInfo.Of(Arrow);
@@ -83,6 +88,14 @@ namespace OmsiMapEditor.UI
         private readonly HashSet<string> favorites = new HashSet<string>();
 
         private readonly Label junctionRowLabel;
+        private readonly Button autoButton;
+        private readonly VisualElement autoRow;
+        private readonly Dictionary<OmsiGiveWayMarking, Button> giveWayButtons = new Dictionary<OmsiGiveWayMarking, Button>();
+        private readonly Toggle redSwitch;
+        private readonly Toggle cutSwitch;
+        private bool cutSwitchTouched;
+        private OmsiGiveWayMarking giveWay = OmsiGiveWayMarking.Line;
+        private bool curvatureApplies = true;
         private readonly Label contextTitle;
         private readonly VisualElement scopeRow;
         private readonly Button wholeLineButton;
@@ -94,6 +107,9 @@ namespace OmsiMapEditor.UI
         private readonly TextField angleField;
         private readonly VisualElement distanceRow;
         private readonly TextField distanceField;
+        private readonly VisualElement pointRow;
+        private readonly Label pointLabel;
+        private OmsiMarkingPoint shownPoint;
         private readonly VisualElement deleteRow;
         private readonly Button deleteButton;
 
@@ -132,7 +148,22 @@ namespace OmsiMapEditor.UI
             var options = ToolCatalog.Options(scrolling: true, icons: true);
             var junctionRow = OptionControls.Row(options, "markings.row.junction");
             junctionRowLabel = junctionRow.Q<Label>();
-            OptionControls.Choice(OptionControls.Group(junctionRow), "wand-sparkles", "markings.auto", "markings.auto.tooltip", () => AutoRequested?.Invoke());
+            autoButton = OptionControls.Choice(OptionControls.Group(junctionRow), "wand-sparkles", "markings.auto", "markings.auto.tooltip", () => AutoRequested?.Invoke());
+
+            // What Auto does at a road piece: how the side road gives way, red cycle crossings and the main road's own edge line. Shown for a
+            // piece only; the shell presets the switches from what the piece holds (ShowPieceAuto).
+            autoRow = OptionControls.Row(options, "markings.row.auto_options", false, true);
+            var giveWayGroup = OptionControls.Group(autoRow);
+            giveWayButtons[OmsiGiveWayMarking.Line] = OptionControls.TextChoice(giveWayGroup, "markings.giveway.line", "markings.giveway.line.tooltip", () => SetGiveWay(OmsiGiveWayMarking.Line));
+            giveWayButtons[OmsiGiveWayMarking.Teeth] = OptionControls.TextChoice(giveWayGroup, "markings.giveway.teeth", "markings.giveway.teeth.tooltip", () => SetGiveWay(OmsiGiveWayMarking.Teeth));
+            giveWayButtons[OmsiGiveWayMarking.Both] = OptionControls.TextChoice(giveWayGroup, "markings.giveway.both", "markings.giveway.both.tooltip", () => SetGiveWay(OmsiGiveWayMarking.Both));
+            redSwitch = OptionControls.Switch(autoRow, "paintbrush", "markings.auto.red", "markings.auto.red.tooltip", false);
+            cutSwitch = OptionControls.Switch(autoRow, "scissors", "markings.auto.cut", "markings.auto.cut.tooltip", false);
+            // Only a click changes the value with a notification; presets and the command line do not.
+            cutSwitch.RegisterValueChangedCallback(_ => cutSwitchTouched = true);
+            autoRow.style.display = DisplayStyle.None;
+            giveWay = LoadGiveWay();
+            ShowGiveWay();
 
             contextTitle = new Label();
             contextTitle.AddToClassList("option-heading");
@@ -160,6 +191,13 @@ namespace OmsiMapEditor.UI
             distanceRow = OptionControls.Row(options, "markings.distance");
             distanceField = Field(OptionControls.Value(distanceRow, "ruler", OmsiMarkingArrow.DefaultDistance.ToString(CultureInfo.InvariantCulture), "m", "markings.distance", "markings.distance.tooltip"),
                 () => DistanceCommitted?.Invoke());
+
+            // A selected free point: where it lies, in words; it has nothing to set, only to delete.
+            pointRow = OptionControls.Row(options, "markings.row.point", false, true);
+            pointLabel = new Label();
+            pointLabel.AddToClassList("option-row-text");
+            pointLabel.style.whiteSpace = WhiteSpace.Normal;
+            pointRow.Add(pointLabel);
 
             deleteRow = OptionControls.Row(options, "markings.delete");
             deleteButton = OptionControls.Choice(OptionControls.Group(deleteRow), "trash-2", "markings.delete.line", "markings.delete.tooltip", () => DeleteRequested?.Invoke());
@@ -213,6 +251,21 @@ namespace OmsiMapEditor.UI
             add => catalog.HintChanged += value;
             remove => catalog.HintChanged -= value;
         }
+
+        /// <summary>
+        /// The choices of Auto at a road piece, as the panel shows them: always with an edge line choice (the switch), never left open.
+        /// </summary>
+        public OmsiPieceMarkingOptions PieceAutoOptions =>
+            new OmsiPieceMarkingOptions { GiveWay = giveWay, RedCycleCrossing = redSwitch.value, CutEdgeLine = cutSwitch.value };
+
+        /// <summary>
+        /// The edge line choice a hand edit builds with: the switch's value once the user has touched it at this piece, else null, which leaves
+        /// what the piece stores (a choice never made stays unmade, so drawing a line does not fix the switch's starting value).
+        /// </summary>
+        /// <summary>The "Cut edge line" switch itself, for tests that change it the way a click does.</summary>
+        internal Toggle CutEdgeLineSwitch => cutSwitch;
+
+        public bool? CutEdgeLineChosen => cutSwitchTouched && cutSwitch.enabledSelf ? cutSwitch.value : (bool?)null;
 
         /// <summary>The style of the next line, or the last one chosen while an area or arrow is.</summary>
         public OmsiMarkingStyle Style { get; private set; } = OmsiMarkingStyle.LaneLine;
@@ -299,11 +352,34 @@ namespace OmsiMapEditor.UI
         }
 
         /// <summary>
-        /// Shows a selected line's style and curvature, or with null the settings for the next marking; with a piece, that
-        /// piece's style in piece scope and whether it is hidden.
+        /// Shows or hides what Auto markings offers at a road piece and presets it: the switches take what the piece holds now, the give-way
+        /// marking stays as the user chose it; the edge line switch is off and cannot be turned on where the main profile has no edge line to cut.
+        /// With a null <paramref name="preset"/> the switches keep their values (only whether the edge line switch can be used is set anew).
         /// </summary>
-        public void ShowLine(OmsiMarkingLine line, OmsiMarkingPiece piece)
+        public void ShowPieceAuto(bool roadPiece, OmsiPieceMarkingOptions preset, bool edgeLineAvailable)
         {
+            autoRow.style.display = roadPiece ? DisplayStyle.Flex : DisplayStyle.None;
+            LocBindings.TitledTooltip(autoButton, "markings.auto", roadPiece ? "markings.auto.piece.tooltip" : "markings.auto.tooltip"); // i18n:keys
+            LocBindings.Text(junctionRowLabel, roadPiece ? "markings.row.piece" : "markings.row.junction"); // i18n:keys
+            if (!roadPiece)
+                return;
+            cutSwitch.SetEnabled(edgeLineAvailable);
+            // Without a preset the switches stay as the user left them (a rebuild of the same piece after a hand edit).
+            if (preset == null)
+                return;
+            redSwitch.SetValueWithoutNotify(preset.RedCycleCrossing);
+            cutSwitch.SetValueWithoutNotify(edgeLineAvailable && preset.CutEdgeLine == true);
+            cutSwitchTouched = false;
+        }
+
+        /// <summary>
+        /// Shows a selected line's style and curvature, or with null the settings for the next marking; with a piece, that
+        /// piece's style in piece scope and whether it is hidden. <paramref name="curvatureApplies"/> false hides the curvature of a
+        /// selected line that runs along the main road of a road piece, which it does not bend.
+        /// </summary>
+        public void ShowLine(OmsiMarkingLine line, OmsiMarkingPiece piece, bool curvatureApplies = true)
+        {
+            this.curvatureApplies = curvatureApplies;
             selected = line != null ? Kind.Line : (Kind?)null;
             pieceSelected = piece != null;
             hideSwitch.SetEnabled(piece != null);
@@ -336,10 +412,28 @@ namespace OmsiMapEditor.UI
             ShowChoice(new Item { Kind = Kind.Arrow, Arrow = arrow.Kind });
         }
 
+        /// <summary>Shows a selected free point: its arm, how far along and across it lies, and whether it snapped to a place.</summary>
+        public void ShowPoint(OmsiMarkingPoint point)
+        {
+            selected = Kind.Point;
+            pieceSelected = false;
+            shownPoint = point;
+            WritePointDetails();
+            ShowContext();
+        }
+
+        private void WritePointDetails()
+        {
+            if (shownPoint != null)
+                pointLabel.text = Loc.T("markings.point.details", ("arm", shownPoint.Arm + 1), ("along", shownPoint.Along), ("across", shownPoint.Across),
+                    ("snapped", shownPoint.SnapPlace != null ? "yes" : "no"));
+        }
+
         /// <summary>The language changed: what the options wrote from the language files is written again.</summary>
         public void RefreshTexts()
         {
             ShowChoice(choice);
+            WritePointDetails();
         }
 
         /// <summary>The junction's line is the tooltip of the junction row, and the status hint while there is no plan.</summary>
@@ -357,6 +451,9 @@ namespace OmsiMapEditor.UI
             planProblem = problem;
             ShowHint();
         }
+
+        /// <summary>What the next click does, as shown in the status hint; for the command-line checks.</summary>
+        public string PlanText => planText;
 
         private void ShowHint()
         {
@@ -391,6 +488,19 @@ namespace OmsiMapEditor.UI
         /// <summary>Shows the settings that belong to the selected marking, or to the next one of the chosen kind.</summary>
         private void ShowContext()
         {
+            DisplayStyle Shown(bool shown) => shown ? DisplayStyle.Flex : DisplayStyle.None;
+            pointRow.style.display = Shown(selected == Kind.Point);
+            if (selected == Kind.Point)
+            {
+                contextTitle.text = Loc.T("markings.context.selected.point");
+                scopeRow.style.display = DisplayStyle.None;
+                curvatureRow.style.display = DisplayStyle.None;
+                angleRow.style.display = DisplayStyle.None;
+                distanceRow.style.display = DisplayStyle.None;
+                deleteRow.style.display = DisplayStyle.Flex;
+                LocBindings.TitledTooltip(deleteButton, "markings.delete.point", "markings.delete.point.tooltip");
+                return;
+            }
             var kind = selected ?? choice.Kind;
             var pieceNoun = kind == Kind.Line && pieceSelected && PieceScope;
             if (selected.HasValue)
@@ -399,15 +509,71 @@ namespace OmsiMapEditor.UI
             else
                 contextTitle.text = Loc.T(pieceNoun ? "markings.context.next.piece" : kind == Kind.Line ? "markings.context.next.line" // i18n:keys
                     : kind == Kind.Area ? "markings.context.next.area" : "markings.context.next.arrow"); // i18n:keys
-            DisplayStyle Shown(bool shown) => shown ? DisplayStyle.Flex : DisplayStyle.None;
             scopeRow.style.display = Shown(selected == Kind.Line);
-            curvatureRow.style.display = Shown(kind == Kind.Line);
-            angleRow.style.display = Shown(kind == Kind.Area);
+            curvatureRow.style.display = Shown(kind == Kind.Line && (selected != Kind.Line || curvatureApplies));
+            // A solid area has no stripes, so no angle.
+            angleRow.style.display = Shown(kind == Kind.Area && !(choice.Kind == Kind.Area && OmsiMarkingFillInfo.Of(choice.Fill).Solid));
             // A new arrow lies where its lane is clicked; only a selected one has a distance to change.
             distanceRow.style.display = Shown(selected == Kind.Arrow);
             deleteRow.style.display = Shown(selected.HasValue);
             LocBindings.TitledTooltip(deleteButton, kind == Kind.Line ? "markings.delete.line" : kind == Kind.Area ? "markings.delete.area" : "markings.delete.arrow", // i18n:keys
                 "markings.delete.tooltip");
+        }
+
+        private void SetGiveWay(OmsiGiveWayMarking value, bool persist = true)
+        {
+            giveWay = value;
+            // A choice made by the command line is for that run; the one the user kept stays.
+            if (persist)
+            {
+                PlayerPrefs.SetString(GiveWayKey, value.ToString());
+                PlayerPrefs.Save();
+            }
+            ShowGiveWay();
+        }
+
+        private void ShowGiveWay()
+        {
+            foreach (var pair in giveWayButtons)
+                pair.Value.EnableInClassList("panel-tab-active", pair.Key == giveWay);
+        }
+
+        /// <summary>The give-way marking kept for this user; a line when none was chosen yet.</summary>
+        private static OmsiGiveWayMarking LoadGiveWay()
+        {
+            return Enum.TryParse(PlayerPrefs.GetString(GiveWayKey, string.Empty), out OmsiGiveWayMarking saved) && Enum.IsDefined(typeof(OmsiGiveWayMarking), saved)
+                ? saved
+                : OmsiGiveWayMarking.Line;
+        }
+
+        /// <summary>The give-way marking a word names (<c>line</c>, <c>teeth</c> or <c>both</c>, any case); null for anything else, a number too.</summary>
+        public static OmsiGiveWayMarking? ParseGiveWay(string word)
+        {
+            return !string.IsNullOrWhiteSpace(word) && Enum.TryParse(word.Trim(), true, out OmsiGiveWayMarking parsed) && Enum.IsDefined(typeof(OmsiGiveWayMarking), parsed) &&
+                   !char.IsDigit(word.Trim()[0])
+                ? parsed
+                : (OmsiGiveWayMarking?)null;
+        }
+
+        /// <summary>
+        /// Chooses the give-way marking as a click on its button does; for the command-line checks, which leave the user's kept choice alone
+        /// (<paramref name="persist"/> false), and for tests of the kept choice.
+        /// </summary>
+        public void ChooseGiveWay(OmsiGiveWayMarking value, bool persist = false)
+        {
+            SetGiveWay(value, persist);
+        }
+
+        /// <summary>Sets the switches of Auto at a road piece as a click would; for the command-line checks.</summary>
+        public void SetPieceAutoSwitches(bool? red, bool? cut)
+        {
+            if (red.HasValue)
+                redSwitch.SetValueWithoutNotify(red.Value);
+            if (cut.HasValue && cutSwitch.enabledSelf)
+            {
+                cutSwitch.SetValueWithoutNotify(cut.Value);
+                cutSwitchTouched = true;
+            }
         }
 
         private void SetPieceScope(bool piece)
@@ -518,6 +684,9 @@ namespace OmsiMapEditor.UI
             private static readonly Color White = new Color(0.94f, 0.94f, 0.92f);
             private static readonly Color Yellow = new Color(0.96f, 0.75f, 0.12f);
 
+            // The red of a cycle crossing (RGB 170/60/50, as the texture of the surface).
+            private static readonly Color Red = new Color(0.667f, 0.235f, 0.196f);
+
             private readonly Item item;
 
             public MarkingPreview(Item item)
@@ -545,6 +714,11 @@ namespace OmsiMapEditor.UI
             {
                 painter.fillColor = info.Yellow ? Yellow : White;
                 var middle = size.y / 2f;
+                if (info.Teeth)
+                {
+                    DrawTeeth(painter, size, info);
+                    return;
+                }
                 // Wider lines show wider; a crossing shows its bars across the line.
                 var thickness = info.Beside ? size.y - 14f : 2f + (float)info.Width * 8f;
                 var period = (float)(info.Stroke + info.Gap);
@@ -564,8 +738,34 @@ namespace OmsiMapEditor.UI
                 }
             }
 
+            /// <summary>Triangles standing on the line with their tips up: Stroke is each base, Gap the space between, Width the height.</summary>
+            private static void DrawTeeth(Painter2D painter, Vector2 size, OmsiMarkingStyleInfo info)
+            {
+                var period = (float)(info.Stroke + info.Gap);
+                var scale = Mathf.Clamp((size.x - 12f) / (2.5f * period), 4f, 24f);
+                var height = Mathf.Min((float)info.Width * scale, size.y - 14f);
+                var baseLine = size.y / 2f + height / 2f;
+                painter.fillColor = White;
+                for (var start = 6f; start + (float)info.Stroke * scale <= size.x - 6f + 0.5f; start += period * scale)
+                {
+                    var width = (float)info.Stroke * scale;
+                    painter.BeginPath();
+                    painter.MoveTo(new Vector2(start, baseLine));
+                    painter.LineTo(new Vector2(start + width, baseLine));
+                    painter.LineTo(new Vector2(start + width / 2f, baseLine - height));
+                    painter.ClosePath();
+                    painter.Fill();
+                }
+            }
+
             private static void DrawArea(Painter2D painter, Vector2 size, OmsiMarkingFillInfo info)
             {
+                if (info.Solid)
+                {
+                    painter.fillColor = Red;
+                    Box(painter, 8f, 6f, size.x - 8f, size.y - 6f);
+                    return;
+                }
                 var colour = info.Yellow ? Yellow : White;
                 var left = 8f;
                 var right = size.x - 8f;

@@ -40,11 +40,35 @@ namespace OmsiMapEditor.OMSI
         /// <summary>Its direction arrows, by the anchors either side of their lanes.</summary>
         public List<OmsiMarkingArrow> Arrows { get; } = new List<OmsiMarkingArrow>();
 
+        /// <summary>Its free marking points, which its lines and areas may name as anchors.</summary>
+        public List<OmsiMarkingPoint> Points { get; } = new List<OmsiMarkingPoint>();
+
+        /// <summary>Entries of its points line that could not be read, kept word for word to be written again.</summary>
+        public List<string> UnreadPointEntries { get; } = new List<string>();
+
         /// <summary>The ways through it has lanes for (ADR 048), or null for every way through.</summary>
         public HashSet<string> Connections { get; private set; }
 
         /// <summary>Its traffic light program (ADR 085), or null without one.</summary>
         public OmsiJunctionSignals Signals { get; private set; }
+
+        /// <summary>
+        /// The seed its markings wear after (<see cref="OmsiMarkingWear"/>), to make it again with; null for a junction made before
+        /// markings wore, which then gets one from its name and arms.
+        /// </summary>
+        public uint? Wear { get; private set; }
+
+        /// <summary>A copy of its lines, areas, arrows and points as one set, to change and make the junction again with.</summary>
+        public OmsiMarkingSet MarkingSet()
+        {
+            var set = new OmsiMarkingSet();
+            set.Lines.AddRange(Markings);
+            set.Areas.AddRange(Areas);
+            set.Arrows.AddRange(Arrows);
+            set.Points.AddRange(Points);
+            set.UnreadPointEntries.AddRange(UnreadPointEntries);
+            return set.Copy();
+        }
 
         /// <summary>True for an object file the editor makes, under Sceneryobjects\Mapforge.</summary>
         public static bool IsMadeHere(string assetPath)
@@ -61,7 +85,22 @@ namespace OmsiMapEditor.OMSI
             try
             {
                 var path = OmsiRelativePath.Resolve(installationRoot, assetPath);
-                return File.Exists(path) ? Parse(assetPath, File.ReadAllBytes(path), profiles) : null;
+                return File.Exists(path) ? Read(assetPath, File.ReadAllBytes(path), profiles) : null;
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is ArgumentException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>As <see cref="Read(string, string, Func{string, OmsiSplineProfile})"/>, from the bytes of the .sco, such as those just written.</summary>
+        public static OmsiGeneratedJunction Read(string assetPath, byte[] bytes, Func<string, OmsiSplineProfile> profiles)
+        {
+            if (!IsMadeHere(assetPath) || bytes == null)
+                return null;
+            try
+            {
+                return Parse(assetPath, bytes, profiles);
             }
             catch (Exception exception) when (exception is IOException || exception is InvalidDataException || exception is UnauthorizedAccessException ||
                                               exception is ArgumentException)
@@ -78,6 +117,9 @@ namespace OmsiMapEditor.OMSI
             var text = OmsiTextFile.Decode(bytes);
             if (text.IndexOf(JunctionMark, StringComparison.Ordinal) < 0)
                 return null;
+            // A road piece with mouths (ADR 106) is no star junction, whatever its description says.
+            if (OmsiGeneratedObjects.KindOf(text) == OmsiGeneratedObjectKind.RoadPiece)
+                return null;
             var helpers = OmsiSceneryObject.Parse(bytes).SplineHelpers;
             if (helpers.Count < 2)
                 return null;
@@ -87,11 +129,15 @@ namespace OmsiMapEditor.OMSI
                 {
                     HeadingDegrees = Normalize360(helper.HeadingDegrees), ProfilePath = helper.SplinePath, Profile = profiles?.Invoke(helper.SplinePath)
                 });
-            junction.Markings.AddRange(OmsiJunctionMarkings.Read(text));
-            junction.Areas.AddRange(OmsiJunctionMarkings.ReadAreas(text));
-            junction.Arrows.AddRange(OmsiJunctionMarkings.ReadArrows(text));
+            var markings = OmsiMarkingSet.Read(text, OmsiMarkingPrefixes.Junction);
+            junction.Markings.AddRange(markings.Lines);
+            junction.Areas.AddRange(markings.Areas);
+            junction.Arrows.AddRange(markings.Arrows);
+            junction.Points.AddRange(markings.Points);
+            junction.UnreadPointEntries.AddRange(markings.UnreadPointEntries);
             junction.Connections = OmsiLaneConnections.Read(text);
             junction.Signals = OmsiJunctionSignals.Read(bytes);
+            junction.Wear = OmsiMarkingWear.ReadLine(text);
             foreach (var pair in OmsiTurnLane.Read(text))
                 if (pair.Key >= 0 && pair.Key < junction.Arms.Count)
                     junction.Arms[pair.Key].TurnLane = pair.Value;
@@ -364,7 +410,7 @@ namespace OmsiMapEditor.OMSI
                 }
                 if (joined[index] == null)
                     continue;
-                var lead = Lead(index, joined[index], port);
+                var lead = Lead(summary, index, joined[index], port);
                 if (lead == null)
                 {
                     turn.Problem = "The road at point " + (index + 1) + " ends too near the junction to be led to its point.";
@@ -379,9 +425,9 @@ namespace OmsiMapEditor.OMSI
         /// Plans leading the road on a connection point to where the point moves: cut at the first place along it that lies
         /// at least 5 m beyond the new point, ahead along its heading, and lets the piece bend no tighter than
         /// <see cref="BendRadiusMeters"/>; failing that within <see cref="LeadReachMeters"/>, the gentlest such place. Null
-        /// when the road ends before any.
+        /// when the road ends before any. Also leads the side road of a road piece to its moved port (ADR 106, G1).
         /// </summary>
-        private OmsiJunctionRoadLead Lead(int arm, OmsiSplineEnd end, OmsiJunctionPort port)
+        internal static OmsiJunctionRoadLead Lead(OmsiMapSummary summary, int arm, OmsiSplineEnd end, OmsiJunctionPort port)
         {
             var spline = end.Spline;
             var chain = OmsiSplineChain.Around(summary, end.Tile, spline, LeadReachMeters);

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace OmsiMapEditor.OMSI
@@ -242,30 +243,60 @@ namespace OmsiMapEditor.OMSI
 
         public double? SkewEnd { get; internal set; }
 
+        /// <summary>The half cant width of a spline without a profile (OMSI: 10 m; openOMSI DEFAULT_HALF_CANT_WIDTH).</summary>
+        public const double DefaultHalfCantWidth = 10.0;
+
         /// <summary>
-        /// The height after <paramref name="distance"/> metres: the start height plus the gradient running evenly from
-        /// start to end, corrected evenly so the end has <see cref="EndHeight"/>, as [spline_h] states it directly.
+        /// The height of the centre line after <paramref name="distance"/> metres, as openOMSI draws it (SplineCurve::height_at in
+        /// crates/omsi-geometry): a plain [spline] climbs with its gradient changing evenly from start to end; a [spline_h] runs as the
+        /// cubic that leaves with the start gradient, arrives with the end gradient and climbs exactly to <see cref="EndHeight"/>.
+        /// The share along the spline is clamped to its ends as in openOMSI.
         /// </summary>
         public double HeightAt(double distance)
         {
-            if (!(LengthMeters > 0.0))
-                return Height;
-            return Height + Rise(distance) + (EndHeight - Height - Rise(LengthMeters)) * distance / LengthMeters;
+            var length = Math.Max(LengthMeters, 1e-6);
+            var share = Math.Max(0.0, Math.Min(1.0, distance / length));
+            if (IsSplineH)
+            {
+                double start = GradientStartPercent / 100.0 * length, end = GradientEndPercent / 100.0 * length;
+                double square = share * share, cube = square * share;
+                return Height + (cube - 2.0 * square + share) * start + (3.0 * square - 2.0 * cube) * (EndHeight - Height) + (cube - square) * end;
+            }
+            var gradient = GradientStartPercent + (GradientEndPercent - GradientStartPercent) * share * 0.5;
+            return Height + distance * gradient / 100.0;
         }
 
-        /// <summary>The gradient in percent after <paramref name="distance"/> metres, with the same correction as <see cref="HeightAt"/>.</summary>
+        /// <summary>The gradient in percent after <paramref name="distance"/> metres, the slope of <see cref="HeightAt"/> (openOMSI slope_at).</summary>
         public double GradientAtPercent(double distance)
         {
-            if (!(LengthMeters > 0.0))
-                return 0.0;
-            var gradient = GradientStartPercent + (GradientEndPercent - GradientStartPercent) * distance / LengthMeters;
-            return gradient + (EndHeight - Height - Rise(LengthMeters)) / LengthMeters * 100.0;
+            var length = Math.Max(LengthMeters, 1e-6);
+            var share = Math.Max(0.0, Math.Min(1.0, distance / length));
+            if (IsSplineH)
+            {
+                double start = GradientStartPercent / 100.0 * length, end = GradientEndPercent / 100.0 * length;
+                return ((3.0 * share * share - 4.0 * share + 1.0) * start + (6.0 * share - 6.0 * share * share) * (EndHeight - Height)
+                    + (3.0 * share * share - 2.0 * share) * end) / length * 100.0;
+            }
+            return GradientStartPercent + (GradientEndPercent - GradientStartPercent) * share;
         }
 
-        private double Rise(double distance)
+        /// <summary>The cant in percent after <paramref name="distance"/> metres, changing evenly from start to end (openOMSI cant_at).</summary>
+        public double CantAtPercent(double distance)
         {
-            var gradient = GradientStartPercent + (GradientEndPercent - GradientStartPercent) * distance / LengthMeters;
-            return distance * (GradientStartPercent + gradient) / 200.0;
+            var length = Math.Max(LengthMeters, 1e-6);
+            var share = Math.Max(0.0, Math.Min(1.0, distance / length));
+            return CantStartPercent + (CantEndPercent - CantStartPercent) * share;
+        }
+
+        /// <summary>
+        /// The height of the road surface after <paramref name="distance"/> metres and <paramref name="across"/> metres to the right of
+        /// the centre line (before any profile height): the centre's height less the cant times the offset, the offset clamped to the half
+        /// cant width (openOMSI SplineCurve::offset_point). Every part that draws, cuts or shapes along a spline uses this one height.
+        /// </summary>
+        public double SurfaceHeightAt(double distance, double across, double halfCantWidth)
+        {
+            var width = Math.Max(0.0, halfCantWidth);
+            return HeightAt(distance) - Math.Max(-width, Math.Min(width, across)) * CantAtPercent(distance) / 100.0;
         }
 
         public double HeadingDegrees { get; internal set; }
@@ -292,6 +323,31 @@ namespace OmsiMapEditor.OMSI
         /// joints with it (openOMSI, `crates/omsi-world/src/map_index.rs`); null when the record has none.
         /// </summary>
         public double? ChainOffset { get; internal set; }
+
+        /// <summary>
+        /// Set on a section cut from a longer spline (never read from or written to a tile): the length of the whole spline and the
+        /// section's start along it, so a scale-by-length texture keeps the whole spline's v instead of stretching over the section.
+        /// </summary>
+        internal double? ScaleLengthMeters { get; set; }
+
+        internal double ScaleStartMeters { get; set; }
+
+        /// <summary>A copy of the record that does not change when the map is read anew, such as for planning on the spline as it was.</summary>
+        internal OmsiSplineRecord Clone()
+        {
+            return (OmsiSplineRecord)MemberwiseClone();
+        }
+
+        /// <summary>
+        /// The share of the whole spline a scale-by-length texture has reached after <paramref name="distance"/> metres of this record:
+        /// distance over length, or for a section (<see cref="ScaleLengthMeters"/>) its start plus distance over the whole spline's length.
+        /// </summary>
+        internal double LengthShare(double distance)
+        {
+            if (ScaleLengthMeters.HasValue)
+                return (ScaleStartMeters + distance) / Math.Max(ScaleLengthMeters.Value, 1e-6);
+            return distance / Math.Max(LengthMeters, 1e-6);
+        }
 
         /// <summary>
         /// True when [spline_terrain_align] or [spline_terrain_align_2] follows the spline: the terrain was fitted to it, as

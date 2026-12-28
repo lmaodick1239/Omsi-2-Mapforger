@@ -78,6 +78,15 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>The map-relative paths of the files the change takes away.</summary>
         public List<string> RemovedFiles => Files.Where(file => file.After == null && file.Before != null).Select(file => file.RelativePath).ToList();
+
+        /// <summary>
+        /// The text of every tile file the change wrote, before and after (a step can write a tile's [terrain] or water entries), such as
+        /// to see what undoing or redoing it brings back.
+        /// </summary>
+        public IEnumerable<string> TileTexts()
+        {
+            return OmsiObjectChange.FileState.MapTexts(Files);
+        }
     }
 
     /// <summary>

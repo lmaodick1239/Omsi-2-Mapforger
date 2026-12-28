@@ -253,6 +253,7 @@ namespace OmsiMapEditor.World
             public Dictionary<OmsiTileSummary, List<KeyValuePair<int, KeyValuePair<string, OmsiPlacedAttachment>>>> Firsts;
             public Snapshot RowRecords;
             public HashSet<string> RowKinds;
+            public OmsiSplineProfileCatalog RowProfiles;
         }
 
         private sealed class PlacementBuildResult
@@ -264,6 +265,7 @@ namespace OmsiMapEditor.World
             public Dictionary<OmsiTileSummary, List<KeyValuePair<int, KeyValuePair<string, OmsiPlacedAttachment>>>> Firsts;
             public Snapshot RowRecords;
             public HashSet<string> RowKinds;
+            public OmsiSplineProfileCatalog RowProfiles;
         }
 
         private PlacementBuildInput CapturePlacementInput()
@@ -276,6 +278,12 @@ namespace OmsiMapEditor.World
                 Added = new HashSet<string>(addedKinds, StringComparer.OrdinalIgnoreCase), Ground = new HashSet<long>(changedGround),
                 CheckRecords = recordsDirty || rowsByTile == null, RowKinds = new HashSet<string>(rowKinds, StringComparer.OrdinalIgnoreCase)
             };
+            if (!string.IsNullOrEmpty(installationRoot))
+            {
+                rowProfiles = rowProfiles != null && rowProfilesRoot == installationRoot ? rowProfiles : new OmsiSplineProfileCatalog(installationRoot);
+                rowProfilesRoot = installationRoot;
+                input.RowProfiles = rowProfiles;
+            }
             var copiedTiles = new List<OmsiTileSummary>(summary.Tiles.Count);
             input.Identity[input.Map] = summary;
             input.Rows = rowsByTile == null ? null : new Dictionary<OmsiTileSummary, List<KeyValuePair<string, OmsiPlacedAttachment>>>();
@@ -614,6 +622,9 @@ namespace OmsiMapEditor.World
             }
         }
 
+        private OmsiSplineProfileCatalog rowProfiles;
+        private string rowProfilesRoot;
+
         /// <summary>True when any tile in <paramref name="changedTiles"/> or an adjacent tile has spline attachments or laid rows.</summary>
         private bool HasAffectedSplineRows(IReadOnlyList<OmsiTileSummary> changedTiles)
         {
@@ -727,7 +738,10 @@ namespace OmsiMapEditor.World
                 rowsByTile = new Dictionary<OmsiTileSummary, List<KeyValuePair<string, OmsiPlacedAttachment>>>();
                 rowKinds.Clear();
                 rowFirsts = new Dictionary<OmsiTileSummary, List<KeyValuePair<int, KeyValuePair<string, OmsiPlacedAttachment>>>>();
-                var layout = new OmsiSplineAttachmentLayout(summary);
+                // Rows stand on the road's surface, lifted by the cant within each spline type's half cant width.
+                var profiles = input.RowProfiles;
+                var layout = new OmsiSplineAttachmentLayout(summary, profiles == null ? (Func<OmsiSplineRecord, double?>)null
+                    : spline => profiles.Get(spline.AssetPath)?.HalfCantWidth);
                 foreach (var tile in summary.Tiles)
                     foreach (var row in tile.SplineAttachments)
                     {

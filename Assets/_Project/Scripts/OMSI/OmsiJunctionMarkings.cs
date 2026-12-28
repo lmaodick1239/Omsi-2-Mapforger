@@ -41,7 +41,18 @@ namespace OmsiMapEditor.OMSI
         YellowLaneLine,
 
         /// <summary>A yellow Fahrstreifenbegrenzung, as for road works.</summary>
-        YellowBoundary
+        YellowBoundary,
+
+        /// <summary>
+        /// Haifischzähne (sign 342): triangles with a 0.5 m base on the line, 0.6 m high, 0.25 m between their bases. They lie
+        /// beside the line, on the side <see cref="OmsiJunctionMarkings"/> gives bands beside a line: across one arm (between
+        /// anchors or free points of that arm) in the arm away from the junction, so their tips point at the traffic that gives
+        /// way; on any other line to the right of its way from its start to its end.
+        /// </summary>
+        SharkTeeth,
+
+        /// <summary>Radfurt: a Breitstrich of 0.25 m in 0.5 m strokes with 0.2 m gaps, along the edges of a cycle crossing.</summary>
+        CycleCrossing
     }
 
     /// <summary>How a marking style is drawn and named.</summary>
@@ -79,8 +90,14 @@ namespace OmsiMapEditor.OMSI
         public bool TwoLines { get; }
         public bool Yellow { get; }
 
-        /// <summary>True for a band beside its line rather than on it, as a pedestrian crossing lies in its arm.</summary>
-        public bool Beside => Style == OmsiMarkingStyle.Crosswalk;
+        /// <summary>True for a band beside its line rather than on it, as a pedestrian crossing or shark teeth lie in their arm.</summary>
+        public bool Beside => Style == OmsiMarkingStyle.Crosswalk || Style == OmsiMarkingStyle.SharkTeeth;
+
+        /// <summary>
+        /// True for triangles standing on the line (<see cref="OmsiMarkingStyle.SharkTeeth"/>): <see cref="Stroke"/> is each base,
+        /// <see cref="Gap"/> the space between two bases and <see cref="Width"/> their height, beside the line.
+        /// </summary>
+        public bool Teeth => Style == OmsiMarkingStyle.SharkTeeth;
 
         public static readonly IReadOnlyList<OmsiMarkingStyleInfo> All = new[]
         {
@@ -95,7 +112,12 @@ namespace OmsiMapEditor.OMSI
                 "Fußgängerüberweg (sign 293): bars 0.5 m wide and 0.5 m apart, 4 m long; drawn across an arm, it lies in the arm behind the line", 4.0, 0.5, 0.5,
                 false, false),
             new OmsiMarkingStyleInfo(OmsiMarkingStyle.YellowLaneLine, "yellowlaneline", "Yellow lane line", "A yellow Leitlinie, as for road works", 0.12, 3.0, 6.0, false, true),
-            new OmsiMarkingStyleInfo(OmsiMarkingStyle.YellowBoundary, "yellowboundary", "Yellow boundary", "A yellow Fahrstreifenbegrenzung, as for road works", 0.12, 0.0, 0.0, false, true)
+            new OmsiMarkingStyleInfo(OmsiMarkingStyle.YellowBoundary, "yellowboundary", "Yellow boundary", "A yellow Fahrstreifenbegrenzung, as for road works", 0.12, 0.0, 0.0, false, true),
+            new OmsiMarkingStyleInfo(OmsiMarkingStyle.SharkTeeth, "sharkteeth", "Shark teeth",
+                "Haifischzähne (sign 342): triangles with a 0.5 m base, 0.6 m high, 0.25 m apart; drawn across an arm, they lie in the arm behind the line, their tips towards the traffic giving way",
+                0.6, 0.5, 0.25, false, false),
+            new OmsiMarkingStyleInfo(OmsiMarkingStyle.CycleCrossing, "cyclecrossing", "Cycle crossing", "Radfurt: a Breitstrich of 0.25 m, 0.5 m strokes, 0.2 m gaps", 0.25, 0.5, 0.2,
+                false, false)
         };
 
         public static OmsiMarkingStyleInfo Of(OmsiMarkingStyle style)
@@ -117,8 +139,9 @@ namespace OmsiMapEditor.OMSI
 
     /// <summary>
     /// A point a marking line can start or end at: on an arm of the junction, at its end where the road joins it (row 0)
-    /// or at its mouth where the kerbs turn off (row 1), on a carriageway edge, a lane boundary or a median edge; or where
-    /// two lines between arms cross. In the object frame: x right, y forward, heights up.
+    /// or at its mouth where the kerbs turn off (row 1), on a carriageway edge, a lane boundary or a median edge; where
+    /// two lines between arms cross; or a free marking point the user set on an arm (<see cref="OmsiMarkingPoint"/>). In
+    /// the object frame: x right, y forward, heights up.
     /// </summary>
     public sealed class OmsiMarkingAnchor
     {
@@ -127,10 +150,10 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The arm, or -1 for a crossing of two lines.</summary>
         public int Arm { get; internal set; }
 
-        /// <summary>0 at the arm's end, 1 at its mouth.</summary>
+        /// <summary>0 at the arm's end, 1 at its mouth; -1 for a crossing or a free point.</summary>
         public int Row { get; internal set; }
 
-        /// <summary>Its place across the arm, from the left as seen leaving the junction.</summary>
+        /// <summary>Its place across the arm, from the left as seen leaving the junction; -1 for a free point.</summary>
         public int Index { get; internal set; }
 
         /// <summary>Metres right of the arm's centre line, as seen leaving the junction.</summary>
@@ -143,14 +166,17 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The direction into the junction along the arm; NaN for a crossing.</summary>
         public double InwardDegrees { get; internal set; }
 
-        /// <summary>"edge", "lane", "median" or "crossing".</summary>
+        /// <summary>"edge", "lane", "median", "line" (a road piece's own line strips), "crossing" or "point".</summary>
         public string Kind { get; internal set; }
 
         public bool IsCrossing => Kind == "crossing";
 
+        /// <summary>True for a free marking point (<see cref="OmsiMarkingPoint"/>); lines from or to it run straight.</summary>
+        public bool IsFree => Kind == "point";
+
         /// <summary>
         /// How the .sco names it: arm, row and index, such as <c>2.0.1</c>; a crossing by the ends of both lines and which
-        /// of their crossings it is, such as <c>x0.0.1~2.0.1~1.1.0~1.1.1~0</c>.
+        /// of their crossings it is, such as <c>x0.0.1~2.0.1~1.1.0~1.1.1~0</c>; a free point by its own key, such as <c>p3</c>.
         /// </summary>
         public string Key
         {
@@ -241,13 +267,20 @@ namespace OmsiMapEditor.OMSI
         Hatched,
 
         /// <summary>A yellow Sperrfläche, as for road works.</summary>
-        YellowHatched
+        YellowHatched,
+
+        /// <summary>
+        /// A red surface, as cycle crossings and cycle lanes are coloured: the whole area filled, in its own texture
+        /// (<see cref="OmsiJunctionMarkings.RedTexture"/>); the area's angle means nothing to it.
+        /// </summary>
+        Red
     }
 
     /// <summary>How a fill is drawn and named.</summary>
     public sealed class OmsiMarkingFillInfo
     {
-        private OmsiMarkingFillInfo(OmsiMarkingFill fill, string key, string name, string description, double stroke, double gap, bool yellow)
+        private OmsiMarkingFillInfo(OmsiMarkingFill fill, string key, string name, string description, double stroke, double gap, bool yellow,
+            bool solid = false, string texture = null)
         {
             Fill = fill;
             Key = key;
@@ -256,7 +289,15 @@ namespace OmsiMapEditor.OMSI
             Stroke = stroke;
             Gap = gap;
             Yellow = yellow;
+            Solid = solid;
+            Texture = texture ?? (yellow ? OmsiJunctionMarkings.YellowTexture : OmsiJunctionMarkings.WhiteTexture);
         }
+
+        /// <summary>True for an area filled whole rather than striped; <see cref="Stroke"/> and <see cref="Gap"/> are 0 then.</summary>
+        public bool Solid { get; }
+
+        /// <summary>The name of the plain texture the fill is drawn in.</summary>
+        public string Texture { get; }
 
         public OmsiMarkingFill Fill { get; }
 
@@ -276,7 +317,9 @@ namespace OmsiMapEditor.OMSI
         {
             new OmsiMarkingFillInfo(OmsiMarkingFill.Hatched, "hatched", "Restricted area", "Sperrfläche (sign 298): stripes 0.5 m wide, 1 m apart, 45° to the traffic",
                 0.5, 1.0, false),
-            new OmsiMarkingFillInfo(OmsiMarkingFill.YellowHatched, "yellowhatched", "Yellow restricted area", "A yellow Sperrfläche, as for road works", 0.5, 1.0, true)
+            new OmsiMarkingFillInfo(OmsiMarkingFill.YellowHatched, "yellowhatched", "Yellow restricted area", "A yellow Sperrfläche, as for road works", 0.5, 1.0, true),
+            new OmsiMarkingFillInfo(OmsiMarkingFill.Red, "red", "Red surface", "A red surface filling the whole area, as on a cycle crossing or cycle lane", 0.0, 0.0,
+                false, true, OmsiJunctionMarkings.RedTexture)
         };
 
         public static OmsiMarkingFillInfo Of(OmsiMarkingFill fill)
@@ -414,7 +457,7 @@ namespace OmsiMapEditor.OMSI
     /// which can be hidden or take another style. The .sco keeps them as a line of text, so the junction can be made again
     /// with them, such as with an arm turned.
     /// </summary>
-    public static class OmsiJunctionMarkings
+    public static partial class OmsiJunctionMarkings
     {
         internal const string Prefix = "MapWorks markings:";
 
@@ -424,11 +467,17 @@ namespace OmsiMapEditor.OMSI
         /// <summary>Areas lie a little lower than lines, so the lines round them never flicker with their stripes.</summary>
         public const double AreaLift = 0.015;
 
+        /// <summary>Solid areas (<see cref="OmsiMarkingFill.Red"/>) lie lower still, so stripes over them never flicker with them.</summary>
+        public const double SolidLift = 0.010;
+
         /// <summary>The largest curvature a line takes; beyond it short curves loop back on themselves.</summary>
         public const double MaximumCurvature = 0.8;
 
         public const string WhiteTexture = "MapWorks_marking_white.bmp";
         public const string YellowTexture = "MapWorks_marking_yellow.bmp";
+
+        /// <summary>The texture of red surfaces (<see cref="OmsiMarkingFill.Red"/>); written only where an object has one.</summary>
+        public const string RedTexture = "MapWorks_marking_red.bmp";
 
         /// <summary>Points along curves lie this far apart at most.</summary>
         private const double SampleMeters = 0.25;
@@ -473,30 +522,7 @@ namespace OmsiMapEditor.OMSI
         {
             if (layout == null)
                 throw new ArgumentNullException(nameof(layout));
-            var anchors = new List<OmsiMarkingAnchor>();
-            for (var arm = 0; arm < layout.Arms.Count; arm++)
-            {
-                var junctionArm = layout.Arms[arm];
-                if (junctionArm.Profile == null)
-                    continue;
-                var section = OmsiProfileSections.Of(junctionArm.Profile);
-                var across = Across(junctionArm.Profile, section);
-                var heading = junctionArm.HeadingDegrees * Math.PI / 180.0;
-                for (var row = 0; row < 2; row++)
-                {
-                    // The stop line of an arm with a crossing lies before the crossing, not at the mouth.
-                    var along = row == 0 ? junctionArm.Mouth + OmsiJunctionLayout.ArmExtension : junctionArm.StopLineAlong > 0.0 ? junctionArm.StopLineAlong : junctionArm.Mouth;
-                    for (var index = 0; index < across.Count; index++)
-                        anchors.Add(new OmsiMarkingAnchor
-                        {
-                            Arm = arm, Row = row, Index = index, Lateral = across[index].Key,
-                            X = Math.Sin(heading) * along + Math.Cos(heading) * across[index].Key,
-                            Y = Math.Cos(heading) * along - Math.Sin(heading) * across[index].Key,
-                            Height = section.RoadHeight, InwardDegrees = junctionArm.HeadingDegrees + 180.0, Kind = across[index].Value
-                        });
-                }
-            }
-            return anchors;
+            return OmsiJunctionMarkingFrame.AnchorsOf(layout);
         }
 
         /// <summary>The anchors of the arms and of the crossings of the lines between them.</summary>
@@ -507,8 +533,489 @@ namespace OmsiMapEditor.OMSI
             return anchors;
         }
 
+        /// <summary>The anchors of a frame's arms and of the crossings of the lines between them.</summary>
+        public static List<OmsiMarkingAnchor> AllAnchors(IOmsiMarkingFrame frame, IList<OmsiMarkingLine> lines)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            var anchors = new List<OmsiMarkingAnchor>(frame.ArmAnchors);
+            anchors.AddRange(CrossingAnchorsIn(frame, anchors, lines));
+            return anchors;
+        }
+
+        /// <summary>
+        /// The anchors of a frame's arms, of the free points of a set and of the crossings of the set's lines between arm
+        /// anchors, in that order. Points on arms the frame does not have are left out.
+        /// </summary>
+        public static List<OmsiMarkingAnchor> AllAnchors(IOmsiMarkingFrame frame, OmsiMarkingSet set)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            if (set == null)
+                throw new ArgumentNullException(nameof(set));
+            var anchors = ArmAndPointAnchors(frame, set);
+            anchors.AddRange(CrossingAnchorsIn(frame, anchors, set.Lines));
+            return anchors;
+        }
+
+        /// <summary>The anchors of a frame's arms followed by those of a set's free points.</summary>
+        private static List<OmsiMarkingAnchor> ArmAndPointAnchors(IOmsiMarkingFrame frame, OmsiMarkingSet set)
+        {
+            var anchors = new List<OmsiMarkingAnchor>(frame.ArmAnchors);
+            anchors.AddRange(PointAnchors(frame, set.Points));
+            return anchors;
+        }
+
+        /// <summary>
+        /// Free marking points as anchors: placed by the frame on their arm, on its surface or, where it has none, at the
+        /// height of the nearest anchor of that arm. Points on an arm the frame does not have, points it cannot place and
+        /// a second point with a key already taken are left out; they stay in the set.
+        /// </summary>
+        public static List<OmsiMarkingAnchor> PointAnchors(IOmsiMarkingFrame frame, IEnumerable<OmsiMarkingPoint> points)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            var anchors = new List<OmsiMarkingAnchor>();
+            if (points == null)
+                return anchors;
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var point in points)
+            {
+                if (point == null || !OmsiMarkingPoint.IsPointKey(point.Key) || point.Arm < 0 || point.Arm >= frame.ArmCount || !keys.Add(point.Key))
+                    continue;
+                var across = AcrossOf(frame, point);
+                if (!frame.Place(point.Arm, point.Along, across, out var x, out var y, out var inward))
+                    continue;
+                var height = frame.SurfaceHeight(x, y) ?? NearestHeight(frame.ArmAnchors, point.Arm, x, y);
+                if (!height.HasValue)
+                    continue;
+                anchors.Add(new OmsiMarkingAnchor
+                {
+                    Arm = point.Arm, Row = -1, Index = -1, Lateral = across, X = x, Y = y, Height = height.Value, InwardDegrees = inward,
+                    Kind = "point", Key = point.Key
+                });
+            }
+            return anchors;
+        }
+
+        /// <summary>
+        /// Where a point lies across its arm: on the place it snapped to (<see cref="OmsiMarkingPlace.LateralOf"/>), so it
+        /// follows a wider or narrower profile; set freely at its stored metres.
+        /// </summary>
+        public static double AcrossOf(IOmsiMarkingFrame frame, OmsiMarkingPoint point)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            if (point == null)
+                throw new ArgumentNullException(nameof(point));
+            return point.SnapPlace == null ? point.Across : OmsiMarkingPlace.LateralOf(frame.Places(point.Arm), point.SnapPlace, point.Across);
+        }
+
+        /// <summary>Snapping reaches this far on screen, as far as the anchors are picked.</summary>
+        public const double SnapPixels = 10.0;
+
+        /// <summary>The least snapping reach in metres, so a close zoom still snaps on a lane boundary.</summary>
+        public const double SmallestSnapMeters = 0.15;
+
+        /// <summary>The farthest snapping reach in metres, so a far zoom does not pull a point off by a lane's width.</summary>
+        public const double LargestSnapMeters = 0.75;
+
+        /// <summary>Along an arm an unsnapped point is rounded to this step.</summary>
+        public const double AlongStep = 0.1;
+
+        /// <summary>
+        /// The snapping reach for <see cref="Snap(IOmsiMarkingFrame, OmsiMarkingSet, double, double, bool, double)"/> at a zoom:
+        /// <see cref="SnapPixels"/> on screen in metres, at least <see cref="SmallestSnapMeters"/> and at most <see cref="LargestSnapMeters"/>; the least where the zoom is unknown.
+        /// </summary>
+        /// <param name="metersPerPixel">How many metres of the map one pixel of the view shows.</param>
+        public static double SnapTolerance(double metersPerPixel)
+        {
+            if (double.IsNaN(metersPerPixel) || double.IsInfinity(metersPerPixel) || metersPerPixel <= 0.0)
+                return SmallestSnapMeters;
+            return Math.Max(SmallestSnapMeters, Math.Min(LargestSnapMeters, SnapPixels * metersPerPixel));
+        }
+
+        /// <summary>
+        /// Where a free point set at (x, y) of the object frame goes: onto the arm the frame locates it on; onto the nearest
+        /// anchor or point of the set within reach, as it lies (<see cref="OmsiMarkingSnap.AnchorKey"/>); else across onto
+        /// the nearest place of the arm within reach (<see cref="IOmsiMarkingFrame.Places"/>), along onto a row of the
+        /// arm's anchors within reach or else to the nearest <see cref="AlongStep"/>. Off every place across, it goes onto the
+        /// nearest within reach of an edge of the frame (<see cref="IOmsiMarkingFrame.NearestEdge"/>), a row of the arm's anchors
+        /// and a line of the set (at the foot of the perpendicular), unrounded; with none near, along to the nearest
+        /// <see cref="AlongStep"/>. Free, it stays as set, beside an anchor too. Not valid where the frame has no arm or no height there.
+        /// </summary>
+        /// <param name="set">The markings whose points, crossings and lines the point may snap to; null for none.</param>
+        /// <param name="toleranceMeters">The reach, such as <see cref="SnapTolerance"/> gives it.</param>
+        public static OmsiMarkingSnap Snap(IOmsiMarkingFrame frame, OmsiMarkingSet set, double x, double y, bool free, double toleranceMeters)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            return SnapWith(frame, set, null, x, y, free, toleranceMeters);
+        }
+
+        /// <summary>
+        /// As <see cref="Snap(IOmsiMarkingFrame, OmsiMarkingSet, double, double, bool, double)"/> with the frame and set of
+        /// <paramref name="targets"/>, giving the same result, without working out the anchors and lines afresh: for each
+        /// movement of a point being dragged.
+        /// </summary>
+        /// <param name="targets">What <see cref="SnapTargets"/> made of the frame and the set, which have not changed since.</param>
+        public static OmsiMarkingSnap Snap(OmsiMarkingSnapTargets targets, double x, double y, bool free, double toleranceMeters)
+        {
+            if (targets == null)
+                throw new ArgumentNullException(nameof(targets));
+            return SnapWith(targets.Frame, targets.Set, targets, x, y, free, toleranceMeters);
+        }
+
+        /// <summary>
+        /// What a free point may snap to in a frame with a set's markings, worked out once for <see cref="Snap(OmsiMarkingSnapTargets, double, double, bool, double)"/>:
+        /// the anchors <see cref="AllAnchors(IOmsiMarkingFrame, OmsiMarkingSet)"/> gives, or only the frame's arm anchors
+        /// without a set, and the crossings among them for <see cref="AllAnchors(IOmsiMarkingFrame, OmsiMarkingSet, IReadOnlyList{OmsiMarkingAnchor})"/>.
+        /// The targets keep the set's lines and points as they are now; after the set or its lines change, make new ones.
+        /// </summary>
+        /// <param name="set">The markings whose points, crossings and lines a point may snap to; null for none.</param>
+        public static OmsiMarkingSnapTargets SnapTargets(IOmsiMarkingFrame frame, OmsiMarkingSet set)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            if (set == null)
+                return new OmsiMarkingSnapTargets(frame, null, new List<OmsiMarkingAnchor>(frame.ArmAnchors), new List<OmsiMarkingAnchor>());
+            // Crossings come only from lines between arm anchors (MakesNoCrossings), so the arm anchors alone find them.
+            var crossings = CrossingAnchorsIn(frame, frame.ArmAnchors, set.Lines);
+            var anchors = ArmAndPointAnchors(frame, set);
+            anchors.AddRange(crossings);
+            return new OmsiMarkingSnapTargets(frame, set, anchors, crossings);
+        }
+
+        /// <summary>
+        /// As <see cref="AllAnchors(IOmsiMarkingFrame, OmsiMarkingSet)"/>, with the crossings of the set's lines already worked
+        /// out, such as <see cref="OmsiMarkingSnapTargets.Crossings"/>: the same list, as long as the crossings were worked out
+        /// with this frame and these lines. The set's points may have moved, been added or removed since; its lines must not
+        /// have changed, as crossings do not depend on points. For the preview of a point being dragged.
+        /// </summary>
+        public static List<OmsiMarkingAnchor> AllAnchors(IOmsiMarkingFrame frame, OmsiMarkingSet set, IReadOnlyList<OmsiMarkingAnchor> crossings)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            if (set == null)
+                throw new ArgumentNullException(nameof(set));
+            if (crossings == null)
+                throw new ArgumentNullException(nameof(crossings));
+            var anchors = ArmAndPointAnchors(frame, set);
+            anchors.AddRange(crossings);
+            return anchors;
+        }
+
+        /// <param name="targets">Worked out for this frame and set, or null to work them out where needed.</param>
+        private static OmsiMarkingSnap SnapWith(IOmsiMarkingFrame frame, OmsiMarkingSet set, OmsiMarkingSnapTargets targets, double x, double y, bool free,
+            double toleranceMeters)
+        {
+            var snap = new OmsiMarkingSnap();
+            if (!frame.Locate(x, y, out var arm, out var along, out var across))
+                return snap;
+            if (!free)
+            {
+                var reach = double.IsNaN(toleranceMeters) || toleranceMeters < 0.0 ? 0.0 : toleranceMeters;
+                targets = targets ?? SnapTargets(frame, set);
+                var anchor = NearestAnchor(targets.AnchorList, x, y, reach);
+                if (anchor != null)
+                    return OnAnchor(frame, targets, anchor);
+                var places = frame.Places(arm);
+                var nearestPlace = -1;
+                for (var index = 0; index < places.Count; index++)
+                    if (Math.Abs(places[index].Lateral - across) <= reach &&
+                        (nearestPlace < 0 || Math.Abs(places[index].Lateral - across) < Math.Abs(places[nearestPlace].Lateral - across)))
+                        nearestPlace = index;
+                if (nearestPlace >= 0)
+                {
+                    across = places[nearestPlace].Lateral;
+                    snap.SnappedTo = places[nearestPlace].Kind;
+                    snap.SnapPlace = OmsiMarkingPlace.KeyOf(places, nearestPlace);
+                    var row = NearestRow(targets.Rows(arm), along, across, reach);
+                    along = row ?? Math.Round(along / AlongStep, MidpointRounding.AwayFromZero) * AlongStep;
+                }
+                else
+                    SnapOffThePlaces(frame, targets, snap, x, y, reach, ref arm, ref along, ref across);
+            }
+            if (!frame.Place(arm, along, across, out var placedX, out var placedY, out _))
+                return new OmsiMarkingSnap();
+            var height = frame.SurfaceHeight(placedX, placedY) ?? NearestHeight(frame.ArmAnchors, arm, placedX, placedY);
+            if (!height.HasValue)
+                return new OmsiMarkingSnap();
+            snap.Valid = true;
+            snap.Arm = arm;
+            snap.Along = along;
+            snap.Across = across;
+            snap.X = placedX;
+            snap.Y = placedY;
+            snap.Height = height.Value;
+            return snap;
+        }
+
+        /// <summary>
+        /// A point off every place across its arm goes onto the nearest of: an edge the frame knows beside the places (a kerb round a
+        /// corner, the asphalt's edge before a verge), where it lies as found in metres; a row of the arm's anchors, at its across, its
+        /// distance measured in the plane square to the row (<see cref="NearestRowInPlane"/>, review of 0b621c1); a line of the set, at the
+        /// foot of the perpendicular. All three in metres in the plane; each only within reach; of equally near ones the edge, then the
+        /// row, then the line. None near, its along is rounded to <see cref="AlongStep"/> (ADR 106, review of 5cd619e).
+        /// </summary>
+        private static void SnapOffThePlaces(IOmsiMarkingFrame frame, OmsiMarkingSnapTargets targets, OmsiMarkingSnap snap, double x, double y,
+            double reach, ref int arm, ref double along, ref double across)
+        {
+            string kind = null;
+            var best = double.MaxValue;
+            int bestArm = arm;
+            double bestAlong = along, bestAcross = across;
+            if (frame.NearestEdge(x, y, reach, out var edgeX, out var edgeY, out _, out _) &&
+                frame.Locate(edgeX, edgeY, out var edgeArm, out var edgeAlong, out var edgeAcross))
+            {
+                kind = "edge";
+                best = Math.Sqrt(Square(edgeX - x) + Square(edgeY - y));
+                bestArm = edgeArm;
+                bestAlong = edgeAlong;
+                bestAcross = edgeAcross;
+            }
+            if (NearestRowInPlane(frame, targets.Rows(arm), arm, across, x, y, reach, out var rowAlong, out var rowDistance) && rowDistance < best)
+            {
+                kind = "row";
+                best = rowDistance;
+                bestArm = arm;
+                bestAlong = rowAlong;
+                bestAcross = across;
+            }
+            if (OnMarking(targets, x, y, reach, out var lineDistance, out var lineArm, out var lineAlong, out var lineAcross) && lineDistance < best)
+            {
+                kind = "marking";
+                bestArm = lineArm;
+                bestAlong = lineAlong;
+                bestAcross = lineAcross;
+            }
+            if (kind == null)
+            {
+                along = Math.Round(along / AlongStep, MidpointRounding.AwayFromZero) * AlongStep;
+                return;
+            }
+            snap.SnappedTo = kind;
+            arm = bestArm;
+            along = bestAlong;
+            across = bestAcross;
+        }
+
+        /// <summary>The anchor nearest a point in the plane within reach, the first of equally near ones; null without.</summary>
+        private static OmsiMarkingAnchor NearestAnchor(IReadOnlyList<OmsiMarkingAnchor> anchors, double x, double y, double reach)
+        {
+            OmsiMarkingAnchor nearest = null;
+            var best = reach * reach;
+            foreach (var anchor in anchors)
+            {
+                var distance = Square(anchor.X - x) + Square(anchor.Y - y);
+                if (distance <= best && (nearest == null || distance < best))
+                {
+                    nearest = anchor;
+                    best = distance;
+                }
+            }
+            return nearest;
+        }
+
+        /// <summary>
+        /// A point snapped onto an anchor: where the anchor lies, on its arm or, for a crossing, on the arm the frame locates
+        /// it on; with the place of an arm anchor or the place a point keeps. Not valid where the frame cannot locate it.
+        /// </summary>
+        private static OmsiMarkingSnap OnAnchor(IOmsiMarkingFrame frame, OmsiMarkingSnapTargets targets, OmsiMarkingAnchor anchor)
+        {
+            var snap = new OmsiMarkingSnap();
+            int arm;
+            double along;
+            double across;
+            if (anchor.Arm >= 0)
+            {
+                arm = anchor.Arm;
+                if (!frame.LocateOn(arm, anchor.X, anchor.Y, out along, out across))
+                    return snap;
+            }
+            else if (!frame.Locate(anchor.X, anchor.Y, out arm, out along, out across))
+                return snap;
+            if (anchor.IsFree)
+                snap.SnapPlace = targets.SnapPlaceOf(anchor.Key);
+            else if (anchor.Row >= 0)
+            {
+                // Only an anchor on one of the places across the arm keeps it; a road piece's row 2 (the corners of a cycle
+                // crossing) lies elsewhere across and counts its anchors on its own.
+                var places = frame.Places(arm);
+                for (var index = 0; index < places.Count; index++)
+                    if (places[index].Index == anchor.Index && Math.Abs(places[index].Lateral - anchor.Lateral) <= OmsiMarkingPlace.OnAxis)
+                        snap.SnapPlace = OmsiMarkingPlace.KeyOf(places, index);
+            }
+            var height = anchor.Height;
+            if (anchor.IsCrossing)
+            {
+                // A crossing's height runs along its lines; the point stored from it is drawn on the arm it is located on,
+                // as PointAnchors places it, so the snap takes that height too.
+                var onArm = frame.SurfaceHeight(anchor.X, anchor.Y) ?? NearestHeight(frame.ArmAnchors, arm, anchor.X, anchor.Y);
+                if (!onArm.HasValue)
+                    return snap;
+                height = onArm.Value;
+            }
+            snap.Valid = true;
+            snap.SnappedTo = "anchor";
+            snap.AnchorKey = anchor.Key;
+            snap.Arm = arm;
+            snap.Along = along;
+            snap.Across = across;
+            snap.X = anchor.X;
+            snap.Y = anchor.Y;
+            snap.Height = height;
+            return snap;
+        }
+
+        /// <summary>
+        /// The rows of anchors of an arm in the order of the rows (<see cref="OmsiMarkingRow"/>). Only the give-way row of a road
+        /// piece's side arm, which lies along the main carriageway's edge (<see cref="OmsiRoadPieceMarkingFrame.FollowsSlant"/>),
+        /// is taken as it slants; every other row lies at the mean of its anchors, as before rows could slant.
+        /// </summary>
+        internal static List<OmsiMarkingRow> Rows(IOmsiMarkingFrame frame, int arm)
+        {
+            var rows = new SortedDictionary<int, List<double[]>>();
+            foreach (var anchor in frame.ArmAnchors)
+            {
+                if (anchor.Arm != arm || anchor.Row < 0 || !frame.LocateOn(arm, anchor.X, anchor.Y, out var anchorAlong, out var anchorAcross))
+                    continue;
+                if (!rows.TryGetValue(anchor.Row, out var row))
+                    rows.Add(anchor.Row, row = new List<double[]>());
+                row.Add(new[] { anchorAcross, anchorAlong });
+            }
+            var result = new List<OmsiMarkingRow>(rows.Count);
+            foreach (var row in rows)
+                result.Add(new OmsiMarkingRow(row.Value, OmsiRoadPieceMarkingFrame.FollowsSlant(frame, arm, row.Key)));
+            return result;
+        }
+
+        /// <summary>
+        /// The row of anchors nearest a place on an arm, measured along the arm at the place's across, if within reach; the first of
+        /// equally near ones.
+        /// </summary>
+        private static double? NearestRow(IReadOnlyList<OmsiMarkingRow> rows, double along, double across, double reach)
+        {
+            double? nearest = null;
+            foreach (var row in rows)
+            {
+                var rowAlong = row.AlongAt(across);
+                if (Math.Abs(rowAlong - along) <= reach && (!nearest.HasValue || Math.Abs(rowAlong - along) < Math.Abs(nearest.Value - along)))
+                    nearest = rowAlong;
+            }
+            return nearest;
+        }
+
+        /// <summary>
+        /// The row of an arm nearest a point (x, y) in the plane, within reach: where it lies at the point's place across
+        /// (<paramref name="across"/>), placed in the plane, and its distance from the point square to the row there, so a row that slants
+        /// (the give-way row along the main carriageway's edge) or lies across a curved arm is measured as an edge or a line is. A row
+        /// straight across a straight arm is as far as along the arm. Allocates nothing. False without one within reach.
+        /// </summary>
+        private static bool NearestRowInPlane(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingRow> rows, int arm, double across, double x, double y,
+            double reach, out double rowAlong, out double distance)
+        {
+            // The row's course at the place across: from just before it to just after it, in the plane.
+            const double step = 0.05;
+            rowAlong = 0.0;
+            distance = double.MaxValue;
+            for (var index = 0; index < rows.Count; index++)
+            {
+                var row = rows[index];
+                var along = row.AlongAt(across);
+                if (!frame.Place(arm, along, across, out var onX, out var onY, out _) ||
+                    !frame.Place(arm, row.AlongAt(across - step), across - step, out var beforeX, out var beforeY, out _) ||
+                    !frame.Place(arm, row.AlongAt(across + step), across + step, out var afterX, out var afterY, out _))
+                    continue;
+                var courseX = afterX - beforeX;
+                var courseY = afterY - beforeY;
+                var length = Math.Sqrt(courseX * courseX + courseY * courseY);
+                var off = length < 1e-12
+                    ? Math.Sqrt(Square(x - onX) + Square(y - onY))
+                    : Math.Abs((x - onX) * courseY - (y - onY) * courseX) / length;
+                if (off <= reach && off < distance)
+                {
+                    distance = off;
+                    rowAlong = along;
+                }
+            }
+            return distance <= reach;
+        }
+
+        /// <summary>The path of each line in the order of the lines, null for a null line or one whose anchors are missing.</summary>
+        internal static List<List<double[]>> LinePaths(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, IReadOnlyList<OmsiMarkingLine> lines)
+        {
+            var paths = new List<List<double[]>>(lines.Count);
+            foreach (var line in lines)
+                paths.Add(line == null ? null : PathIn(frame, anchors, line));
+            return paths;
+        }
+
+        /// <summary>
+        /// The foot of the perpendicular on the nearest line of the targets' set within reach, located afresh on the frame's arms,
+        /// and its distance from the point; false where no line is that near.
+        /// </summary>
+        private static bool OnMarking(OmsiMarkingSnapTargets targets, double x, double y, double reach, out double distanceFound, out int arm,
+            out double along, out double across)
+        {
+            distanceFound = double.MaxValue;
+            arm = -1;
+            along = across = 0.0;
+            var frame = targets.Frame;
+            var paths = targets.LinePaths();
+            if (paths.Count == 0)
+                return false;
+            double[] foot = null;
+            var best = reach * reach;
+            foreach (var path in paths)
+            {
+                if (path == null)
+                    continue;
+                for (var index = 1; index < path.Count; index++)
+                {
+                    var a = path[index - 1];
+                    var b = path[index];
+                    var dx = b[0] - a[0];
+                    var dy = b[1] - a[1];
+                    var length = dx * dx + dy * dy;
+                    var t = length < 1e-12 ? 0.0 : Math.Max(0.0, Math.Min(1.0, ((x - a[0]) * dx + (y - a[1]) * dy) / length));
+                    var footX = a[0] + dx * t;
+                    var footY = a[1] + dy * t;
+                    var distance = Square(footX - x) + Square(footY - y);
+                    if (distance <= best)
+                    {
+                        best = distance;
+                        foot = new[] { footX, footY };
+                    }
+                }
+            }
+            if (foot == null || !frame.Locate(foot[0], foot[1], out arm, out along, out across))
+                return false;
+            distanceFound = Math.Sqrt(best);
+            return true;
+        }
+
+        /// <summary>The height of the anchor of an arm nearest a point, or null when the arm has none.</summary>
+        private static double? NearestHeight(IReadOnlyList<OmsiMarkingAnchor> anchors, int arm, double x, double y)
+        {
+            double? height = null;
+            var best = double.MaxValue;
+            foreach (var anchor in anchors)
+            {
+                if (anchor.Arm != arm || anchor.IsCrossing)
+                    continue;
+                var distance = Square(anchor.X - x) + Square(anchor.Y - y);
+                if (distance < best)
+                {
+                    best = distance;
+                    height = anchor.Height;
+                }
+            }
+            return height;
+        }
+
         /// <summary>Where anchors lie across an arm, metres right of it, with their kind; left to right.</summary>
-        private static List<KeyValuePair<double, string>> Across(OmsiSplineProfile profile, OmsiProfileSections section)
+        internal static List<KeyValuePair<double, string>> Across(OmsiSplineProfile profile, OmsiProfileSections section)
         {
             var places = new List<KeyValuePair<double, string>>
             {
@@ -541,23 +1048,38 @@ namespace OmsiMapEditor.OMSI
             return places;
         }
 
-        private static double HalfWidth(OmsiSplineLane lane)
+        internal static double HalfWidth(OmsiSplineLane lane)
         {
             return (lane.Width > 0.0 ? lane.Width : 3.0) / 2.0;
         }
 
         /// <summary>
         /// The crossings of lines between arm anchors, as anchors other lines can start or end at, in a stable order. Lines
-        /// that start or end at a crossing make none of their own, so crossings never depend on each other.
+        /// that start or end at a crossing or a free point make none of their own, so crossings never depend on each other
+        /// or on points.
         /// </summary>
         public static List<OmsiMarkingAnchor> CrossingAnchors(IReadOnlyList<OmsiMarkingAnchor> armAnchors, IEnumerable<OmsiMarkingLine> lines)
+        {
+            return CrossingAnchorsIn(null, armAnchors, lines);
+        }
+
+        /// <summary>As <see cref="CrossingAnchors(IReadOnlyList{OmsiMarkingAnchor}, IEnumerable{OmsiMarkingLine})"/>, with the lines' ways and heights from a frame.</summary>
+        public static List<OmsiMarkingAnchor> CrossingAnchors(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> armAnchors, IEnumerable<OmsiMarkingLine> lines)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            return CrossingAnchorsIn(frame, armAnchors, lines);
+        }
+
+        /// <param name="frame">The frame lines take their ways and heights from; null for the usual ways at the anchors' heights.</param>
+        private static List<OmsiMarkingAnchor> CrossingAnchorsIn(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> armAnchors, IEnumerable<OmsiMarkingLine> lines)
         {
             var paths = new List<KeyValuePair<OmsiMarkingLine, List<double[]>>>();
             foreach (var line in lines)
             {
-                if (line.From.StartsWith("x", StringComparison.Ordinal) || line.To.StartsWith("x", StringComparison.Ordinal))
+                if (MakesNoCrossings(line.From) || MakesNoCrossings(line.To))
                     continue;
-                var path = Path(armAnchors, line);
+                var path = PathIn(frame, armAnchors, line);
                 if (path != null)
                     paths.Add(new KeyValuePair<OmsiMarkingLine, List<double[]>>(line, path));
             }
@@ -576,6 +1098,12 @@ namespace OmsiMapEditor.OMSI
                         });
                 }
             return crossings;
+        }
+
+        /// <summary>True for the key of a crossing or a free point: lines from or to one give no crossing anchors.</summary>
+        private static bool MakesNoCrossings(string key)
+        {
+            return key == null || key.StartsWith("x", StringComparison.Ordinal) || key.StartsWith(OmsiMarkingPoint.KeyPrefix, StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -640,13 +1168,153 @@ namespace OmsiMapEditor.OMSI
         /// </summary>
         public static List<double[]> Path(IReadOnlyList<OmsiMarkingAnchor> anchors, OmsiMarkingLine line)
         {
+            return PathIn(null, anchors, line);
+        }
+
+        /// <summary>
+        /// As <see cref="Path(IReadOnlyList{OmsiMarkingAnchor}, OmsiMarkingLine)"/>, along the frame's route where it has one
+        /// and on its surface where it has one.
+        /// </summary>
+        public static List<double[]> Path(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, OmsiMarkingLine line)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            return PathIn(frame, anchors, line);
+        }
+
+        /// <param name="frame">The frame the line takes its way and heights from; null for the usual way at the anchors' heights.</param>
+        private static List<double[]> PathIn(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, OmsiMarkingLine line)
+        {
             var from = Find(anchors, line.From);
             var to = Find(anchors, line.To);
             if (from == null || to == null || ReferenceEquals(from, to))
                 return null;
+            // Lines from or to a free point run straight in plan, whatever way the frame would lead them.
+            var route = from.IsFree || to.IsFree ? null : frame?.Route(from, to);
+            var points = route == null ? UsualPath(from, to, line) : CheckedCopy(route, from, to);
+            if (frame == null)
+                return points;
+            var surfaced = false;
+            for (var index = 0; index < points.Count; index++)
+            {
+                var surface = frame.SurfaceHeight(points[index][0], points[index][1]);
+                if (surface.HasValue)
+                {
+                    points[index] = new[] { points[index][0], points[index][1], surface.Value };
+                    surfaced = true;
+                }
+            }
+            // On a frame's surface, which may slope, cant and bend, a straight stretch lies on it only point by point.
+            return surfaced ? OnSurface(frame, points) : points;
+        }
+
+        /// <summary>Where a frame's surface under a line is not a plane, its points lie this far apart at most, each at the surface's height.</summary>
+        public const double SurfaceStep = 0.5;
+
+        /// <summary>A surface leaving the straight line between two points of a line by more than this puts points in between.</summary>
+        public const double SurfaceTolerance = 0.001;
+
+        /// <summary>Stretches are halved down to this length at the least.</summary>
+        private const double SurfaceShortest = 0.05;
+
+        /// <summary>
+        /// A path on a frame's surface, which may slope, cant, bend and step. Each stretch is cut into equal parts of at most
+        /// <see cref="SurfaceStep"/>, each new point at the surface's height, and a part within which the surface kinks (the foot of a
+        /// ramp, a lowered kerb) is halved until its middle lies on the straight line between its ends to <see cref="SurfaceTolerance"/>,
+        /// down to <see cref="SurfaceShortest"/>. Where none of these points leaves the straight line between the stretch's ends by more
+        /// than <see cref="SurfaceTolerance"/>, the surface under it is a plane, its strips lie on it anyway and the stretch keeps only
+        /// its ends. The points of the path itself stay as they are.
+        /// </summary>
+        private static List<double[]> OnSurface(IOmsiMarkingFrame frame, List<double[]> points)
+        {
+            var result = new List<double[]>(points.Count) { points[0] };
+            var stretch = new List<double[]>();
+            for (var index = 1; index < points.Count; index++)
+            {
+                var a = points[index - 1];
+                var b = points[index];
+                var length = Math.Sqrt(Square(b[0] - a[0]) + Square(b[1] - a[1]));
+                var count = Math.Max(1, OmsiRoadPieceLayout.StepCount(length / SurfaceStep - 1e-9));
+                stretch.Clear();
+                var previous = a;
+                for (var step = 1; step <= count; step++)
+                {
+                    var next = step == count ? b : OnSurfaceAt(frame, a, b, (double)step / count);
+                    Refine(frame, stretch, previous, next, 0);
+                    if (step < count)
+                        stretch.Add(next);
+                    previous = next;
+                }
+                if (stretch.Exists(point => Math.Abs(point[2] - StraightHeight(a, b, point)) > SurfaceTolerance))
+                    result.AddRange(stretch);
+                result.Add(b);
+            }
+            return result;
+        }
+
+        /// <summary>The height of the straight line from <paramref name="a"/> to <paramref name="b"/> above a point between them in plan.</summary>
+        private static double StraightHeight(double[] a, double[] b, double[] point)
+        {
+            var lengthSquared = Square(b[0] - a[0]) + Square(b[1] - a[1]);
+            if (lengthSquared < 1e-18)
+                return a[2];
+            var share = ((point[0] - a[0]) * (b[0] - a[0]) + (point[1] - a[1]) * (b[1] - a[1])) / lengthSquared;
+            return a[2] + (b[2] - a[2]) * share;
+        }
+
+        /// <summary>The point a share of the way from <paramref name="a"/> to <paramref name="b"/> in plan, at the surface's height there.</summary>
+        private static double[] OnSurfaceAt(IOmsiMarkingFrame frame, double[] a, double[] b, double share)
+        {
+            var x = a[0] + (b[0] - a[0]) * share;
+            var y = a[1] + (b[1] - a[1]) * share;
+            return new[] { x, y, frame.SurfaceHeight(x, y) ?? a[2] + (b[2] - a[2]) * share };
+        }
+
+        /// <summary>
+        /// Adds the points strictly between <paramref name="a"/> and <paramref name="b"/>, neither of which it adds itself, that bring
+        /// the stretch onto the surface: its middle where the surface there leaves the straight line by more than
+        /// <see cref="SurfaceTolerance"/>, and so on for each half.
+        /// </summary>
+        private static void Refine(IOmsiMarkingFrame frame, List<double[]> result, double[] a, double[] b, int depth)
+        {
+            var length = Math.Sqrt(Square(b[0] - a[0]) + Square(b[1] - a[1]));
+            if (length < 2.0 * SurfaceShortest || depth > 8)
+                return;
+            var middle = OnSurfaceAt(frame, a, b, 0.5);
+            if (Math.Abs(middle[2] - (a[2] + b[2]) / 2.0) <= SurfaceTolerance)
+                return;
+            Refine(frame, result, a, middle, depth + 1);
+            result.Add(middle);
+            Refine(frame, result, middle, b, depth + 1);
+        }
+
+        /// <summary>
+        /// A copy of a frame's route and of its points, which heights may be set on; the route itself stays as the frame
+        /// gave it. Throws when it does not run from one anchor to the other, as <see cref="IOmsiMarkingFrame.Route"/> asks.
+        /// </summary>
+        private static List<double[]> CheckedCopy(List<double[]> route, OmsiMarkingAnchor from, OmsiMarkingAnchor to)
+        {
+            const double tolerance = 1e-6;
+            if (route.Count < 2 || route.Exists(point => point == null || point.Length < 3))
+                throw new InvalidOperationException("The marking frame's route from " + from.Key + " to " + to.Key +
+                                                    " needs at least two points of x, y and height.");
+            var first = route[0];
+            var last = route[route.Count - 1];
+            if (Math.Abs(first[0] - from.X) > tolerance || Math.Abs(first[1] - from.Y) > tolerance || Math.Abs(last[0] - to.X) > tolerance ||
+                Math.Abs(last[1] - to.Y) > tolerance)
+                throw new InvalidOperationException("The marking frame's route from " + from.Key + " to " + to.Key + " does not start and end at these anchors.");
+            return route.ConvertAll(point => (double[])point.Clone());
+        }
+
+        /// <summary>
+        /// Between arms a cubic curve leaving each anchor into the junction along its arm; on one arm, from a crossing or
+        /// from a free point a straight line.
+        /// </summary>
+        private static List<double[]> UsualPath(OmsiMarkingAnchor from, OmsiMarkingAnchor to, OmsiMarkingLine line)
+        {
             var chord = Math.Sqrt((to.X - from.X) * (to.X - from.X) + (to.Y - from.Y) * (to.Y - from.Y));
             var points = new List<double[]>();
-            if (from.Arm == to.Arm || from.IsCrossing || to.IsCrossing || chord < 1e-6)
+            if (from.Arm == to.Arm || from.IsCrossing || to.IsCrossing || from.IsFree || to.IsFree || chord < 1e-6)
             {
                 points.Add(new[] { from.X, from.Y, from.Height });
                 points.Add(new[] { to.X, to.Y, to.Height });
@@ -699,12 +1367,26 @@ namespace OmsiMapEditor.OMSI
         /// The pieces of every line between its crossings with the other lines, in the order of the lines and along each,
         /// with what its settings make of them. Lines whose anchors are gone have none.
         /// </summary>
-        /// <param name="anchors">The anchors of the arms and of the crossings, as <see cref="AllAnchors"/> gives them.</param>
+        /// <param name="anchors">The anchors of the arms and of the crossings, as <see cref="AllAnchors(OmsiJunctionLayout, IList{OmsiMarkingLine})"/> gives them.</param>
         public static List<OmsiMarkingPiece> Pieces(IReadOnlyList<OmsiMarkingAnchor> anchors, IList<OmsiMarkingLine> lines)
+        {
+            return PiecesIn(null, anchors, lines);
+        }
+
+        /// <summary>As <see cref="Pieces(IReadOnlyList{OmsiMarkingAnchor}, IList{OmsiMarkingLine})"/>, with the lines' ways and heights from a frame.</summary>
+        /// <param name="anchors">The anchors of the arms and of the crossings, as <see cref="AllAnchors(IOmsiMarkingFrame, IList{OmsiMarkingLine})"/> gives them.</param>
+        public static List<OmsiMarkingPiece> Pieces(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, IList<OmsiMarkingLine> lines)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            return PiecesIn(frame, anchors, lines);
+        }
+
+        private static List<OmsiMarkingPiece> PiecesIn(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, IList<OmsiMarkingLine> lines)
         {
             var paths = new List<List<double[]>>();
             foreach (var line in lines)
-                paths.Add(Path(anchors, line));
+                paths.Add(PathIn(frame, anchors, line));
             var pieces = new List<OmsiMarkingPiece>();
             for (var index = 0; index < lines.Count; index++)
             {
@@ -757,21 +1439,60 @@ namespace OmsiMapEditor.OMSI
         public static void AddMeshes(IReadOnlyList<OmsiMarkingAnchor> anchors, IEnumerable<OmsiMarkingLine> lines, List<OmsiGeneratedMesh> meshes,
             IEnumerable<OmsiMarkingArea> areas = null, IEnumerable<OmsiMarkingArrow> arrows = null)
         {
+            AddMeshesIn(null, anchors, lines, meshes, areas, arrows);
+        }
+
+        /// <summary>
+        /// As <see cref="AddMeshes(IReadOnlyList{OmsiMarkingAnchor}, IEnumerable{OmsiMarkingLine}, List{OmsiGeneratedMesh}, IEnumerable{OmsiMarkingArea}, IEnumerable{OmsiMarkingArrow})"/>
+        /// at the anchors of a frame's arms, the lines along its routes and every point on its surface where it has one.
+        /// </summary>
+        public static void AddMeshes(IOmsiMarkingFrame frame, IEnumerable<OmsiMarkingLine> lines, List<OmsiGeneratedMesh> meshes,
+            IEnumerable<OmsiMarkingArea> areas = null, IEnumerable<OmsiMarkingArrow> arrows = null)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            AddMeshesIn(frame, frame.ArmAnchors, lines, meshes, areas, arrows);
+        }
+
+        /// <summary>
+        /// Adds a set's lines, areas and arrows to a model through a frame, as
+        /// <see cref="AddMeshes(IOmsiMarkingFrame, IEnumerable{OmsiMarkingLine}, List{OmsiGeneratedMesh}, IEnumerable{OmsiMarkingArea}, IEnumerable{OmsiMarkingArrow})"/>,
+        /// with its free points as further anchors. Points draw nothing themselves.
+        /// </summary>
+        public static void AddMeshes(IOmsiMarkingFrame frame, OmsiMarkingSet set, List<OmsiGeneratedMesh> meshes)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            if (set == null)
+                throw new ArgumentNullException(nameof(set));
+            AddMeshesIn(frame, ArmAndPointAnchors(frame, set), set.Lines, meshes, set.Areas, set.Arrows);
+        }
+
+        /// <param name="frame">The frame lines take their ways and heights from; null for the usual ways at the anchors' heights.</param>
+        private static void AddMeshesIn(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, IEnumerable<OmsiMarkingLine> lines, List<OmsiGeneratedMesh> meshes,
+            IEnumerable<OmsiMarkingArea> areas, IEnumerable<OmsiMarkingArrow> arrows)
+        {
             var list = new List<OmsiMarkingLine>(lines);
             var all = new List<OmsiMarkingAnchor>(anchors);
             if (!all.Exists(anchor => anchor.IsCrossing))
-                all.AddRange(CrossingAnchors(anchors, list));
-            OmsiGeneratedMesh white = null, yellow = null;
+                all.AddRange(CrossingAnchorsIn(frame, anchors, list));
+            OmsiGeneratedMesh white = null, yellow = null, red = null;
             OmsiGeneratedMesh MeshFor(bool isYellow) => isYellow
-                ? yellow = yellow ?? new OmsiGeneratedMesh { Texture = YellowTexture }
-                : white = white ?? new OmsiGeneratedMesh { Texture = WhiteTexture };
-            foreach (var piece in Pieces(all, list))
+                ? yellow = yellow ?? new OmsiGeneratedMesh { Texture = YellowTexture, IsMarking = true }
+                : white = white ?? new OmsiGeneratedMesh { Texture = WhiteTexture, IsMarking = true };
+            foreach (var piece in PiecesIn(frame, all, list))
             {
                 if (piece.Hidden)
                     continue;
-                var path = Path(all, list[piece.Line]);
+                var path = PathIn(frame, all, list[piece.Line]);
                 var info = OmsiMarkingStyleInfo.Of(piece.Style);
                 var mesh = MeshFor(info.Yellow);
+                if (info.Teeth)
+                {
+                    foreach (var tooth in TeethIn(all, list[piece.Line], path, piece, info, TeethBehind(list, list[piece.Line])))
+                        AddTooth(frame, mesh, tooth);
+                    continue;
+                }
                 var distances = Distances(path);
                 var offsets = info.TwoLines ? new[] { -info.Width, info.Width } : new[] { info.Beside ? BesideOffset(all, list[piece.Line], path, info.Width) : 0.0 };
                 // The line's own strokes run on from its start across its pieces; another style starts at the piece.
@@ -780,7 +1501,7 @@ namespace OmsiMapEditor.OMSI
                 {
                     if (info.Stroke <= 0.0)
                     {
-                        Strip(mesh, path, distances, piece.From, piece.To, offset, info.Width);
+                        Strip(frame, mesh, path, distances, piece.From, piece.To, offset, info.Width);
                         continue;
                     }
                     for (var start = origin; start < piece.To - 0.01; start += info.Stroke + info.Gap)
@@ -788,30 +1509,280 @@ namespace OmsiMapEditor.OMSI
                         var from = Math.Max(start, piece.From);
                         var to = Math.Min(start + info.Stroke, piece.To);
                         if (to > from)
-                            Strip(mesh, path, distances, from, to, offset, info.Width);
+                            Strip(frame, mesh, path, distances, from, to, offset, info.Width);
                     }
                 }
             }
             if (areas != null)
                 foreach (var area in areas)
                 {
-                    var outline = Outline(all, list, area);
+                    var outline = OutlineIn(frame, all, list, area);
                     if (outline == null)
                         continue;
                     var info = OmsiMarkingFillInfo.Of(area.Fill);
-                    Hatch(MeshFor(info.Yellow), outline, StripeDegrees(all, area), info.Stroke, info.Gap);
+                    // A red area has no stripes to turn: its bands run along its longest side, the fewest there are.
+                    if (info.Solid)
+                        Solid(frame, red = red ?? new OmsiGeneratedMesh { Texture = info.Texture, IsMarking = true }, outline, StripeDegrees(all, area) - area.Angle);
+                    else
+                        Hatch(frame, MeshFor(info.Yellow), outline, StripeDegrees(all, area), info.Stroke, info.Gap);
                 }
             if (arrows != null)
                 foreach (var arrow in arrows)
                 {
                     if (!ArrowFrame(all, arrow, out var tail, out var direction, out var height))
                         continue;
-                    AddArrow(MeshFor(false), tail, direction, height + Lift, arrow.Kind);
+                    AddArrow(frame, MeshFor(false), tail, direction, height + Lift, arrow.Kind);
                 }
             if (white != null && white.Triangles.Count > 0)
                 meshes.Add(white);
             if (yellow != null && yellow.Triangles.Count > 0)
                 meshes.Add(yellow);
+            if (red != null && red.Triangles.Count > 0)
+                meshes.Add(red);
+        }
+
+        // ---- Shark teeth ----
+
+        /// <summary>
+        /// The shark teeth of a piece of a line in the object frame, each as its corners (x, y, height): the two ends of its base
+        /// on the line (behind a give-way or stop line between the same ends, see <see cref="TeethClearance"/>), then its tip
+        /// <see cref="OmsiMarkingStyleInfo.Width"/> beside it. Heights are the line's, without any lift;
+        /// none for a hidden piece or one in another style. Which side the teeth lie on is the rule at
+        /// <see cref="OmsiMarkingStyle.SharkTeeth"/>.
+        /// </summary>
+        /// <param name="frame">The frame the line takes its way and heights from; null for the usual ways at the anchors' heights.</param>
+        /// <param name="anchors">The anchors of the arms, points and crossings, as <see cref="AllAnchors(IOmsiMarkingFrame, OmsiMarkingSet)"/> gives them.</param>
+        /// <param name="lines">The lines of the junction, as the piece was cut from them.</param>
+        public static List<double[][]> ToothTriangles(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, IList<OmsiMarkingLine> lines,
+            OmsiMarkingPiece piece)
+        {
+            if (anchors == null)
+                throw new ArgumentNullException(nameof(anchors));
+            if (lines == null)
+                throw new ArgumentNullException(nameof(lines));
+            if (piece == null)
+                throw new ArgumentNullException(nameof(piece));
+            var info = OmsiMarkingStyleInfo.Of(piece.Style);
+            if (piece.Hidden || !info.Teeth || piece.Line < 0 || piece.Line >= lines.Count)
+                return new List<double[][]>();
+            var path = PathIn(frame, anchors, lines[piece.Line]);
+            return path == null ? new List<double[][]>() : TeethIn(anchors, lines[piece.Line], path, piece, info, TeethBehind(lines, lines[piece.Line]));
+        }
+
+        /// <summary>Shark teeth behind a give-way or stop line keep this much room from its far edge.</summary>
+        public const double TeethClearance = 0.25;
+
+        /// <summary>
+        /// How far beside their line shark teeth start: 0, or, where a give-way or stop line runs between the same two ends with the same
+        /// curvature (Wartelinie with Haifischzähne, as suggested for a road piece's mouth), beyond that line's far edge and
+        /// <see cref="TeethClearance"/>, so the two do not lie on one another.
+        /// </summary>
+        private static double TeethBehind(IList<OmsiMarkingLine> lines, OmsiMarkingLine teeth)
+        {
+            var behind = 0.0;
+            var ends = teeth.Ends;
+            foreach (var other in lines)
+                if (!ReferenceEquals(other, teeth) && (other.Style == OmsiMarkingStyle.GiveWayLine || other.Style == OmsiMarkingStyle.StopLine) &&
+                    string.Equals(other.Ends, ends, StringComparison.Ordinal) && Nullable.Equals(other.Curvature, teeth.Curvature))
+                    behind = Math.Max(behind, OmsiMarkingStyleInfo.Of(other.Style).Width / 2.0 + TeethClearance);
+            return behind;
+        }
+
+        /// <summary>
+        /// The teeth of a piece: the line's run of teeth sits in the middle of the line, so its ends look alike; a piece in another
+        /// style has a run of its own in its middle. Only teeth wholly within the piece are kept. <paramref name="behind"/> moves them
+        /// that far to their side (<see cref="TeethBehind"/>).
+        /// </summary>
+        private static List<double[][]> TeethIn(IReadOnlyList<OmsiMarkingAnchor> anchors, OmsiMarkingLine line, List<double[]> path, OmsiMarkingPiece piece,
+            OmsiMarkingStyleInfo info, double behind)
+        {
+            var teeth = new List<double[][]>();
+            var distances = Distances(path);
+            var length = distances[distances.Length - 1];
+            var runFrom = piece.Style == line.Style ? 0.0 : piece.From;
+            var runTo = piece.Style == line.Style ? length : piece.To;
+            var period = info.Stroke + info.Gap;
+            var count = (int)Math.Floor((runTo - runFrom + info.Gap) / period + 1e-9);
+            if (count < 1)
+                return teeth;
+            var first = runFrom + (runTo - runFrom - (count * period - info.Gap)) / 2.0;
+            // Beside the line as a pedestrian crossing lies; where no arm says which side, right of the line's way.
+            var side = BesideSide(anchors, line, path);
+            if (side == 0.0)
+                side = 1.0;
+            for (var index = 0; index < count; index++)
+            {
+                var start = first + index * period;
+                var end = start + info.Stroke;
+                if (start < piece.From - 1e-6 || end > piece.To + 1e-6)
+                    continue;
+                var a = At(path, distances, start);
+                var b = At(path, distances, end);
+                var dx = b[0] - a[0];
+                var dy = b[1] - a[1];
+                var size = Math.Sqrt(dx * dx + dy * dy);
+                if (size < 1e-9)
+                    continue;
+                // Right of the direction (dx, dy) in plan is (dy, -dx).
+                var across = side * info.Width / size;
+                if (behind > 0.0)
+                {
+                    var shift = side * behind / size;
+                    a = new[] { a[0] + dy * shift, a[1] - dx * shift, a[2] };
+                    b = new[] { b[0] + dy * shift, b[1] - dx * shift, b[2] };
+                }
+                var tip = new[] { (a[0] + b[0]) / 2.0 + dy * across, (a[1] + b[1]) / 2.0 - dx * across, (a[2] + b[2]) / 2.0 };
+                teeth.Add(new[] { a, b, tip });
+            }
+            return teeth;
+        }
+
+        /// <summary>A tooth as a triangle <see cref="Lift"/> above the frame's surface where it has one, else above its own heights.</summary>
+        private static void AddTooth(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, double[][] tooth)
+        {
+            var first = mesh.Positions.Count / 3;
+            foreach (var corner in tooth)
+            {
+                mesh.Positions.Add(corner[0]);
+                mesh.Positions.Add((frame?.SurfaceHeight(corner[0], corner[1]) ?? corner[2]) + Lift);
+                mesh.Positions.Add(corner[1]);
+                mesh.Uvs.Add(0.0);
+                mesh.Uvs.Add(0.0);
+            }
+            AddOnSurface(frame, mesh, new List<int[]> { new[] { first, first + 1, first + 2 } }, Lift);
+        }
+
+        // ---- Solid fills ----
+
+        /// <summary>A solid area is laid in bands this wide at most, so each follows the surface with few splits of its own.</summary>
+        private const double SolidBand = 2.0;
+
+        /// <summary>
+        /// Fills an outline whole by the even-odd rule, as <see cref="Hatch"/> lays its stripes, but without gaps: in bands along the
+        /// given direction, each from where the outline crosses it to where it crosses it again. The bands break at every corner of
+        /// the outline and wherever it crosses itself, and at most <see cref="SolidBand"/> apart, so within a band each side runs
+        /// straight and the band covers exactly what the outline encloses there; next bands meet on the same points. Each point lies
+        /// <see cref="SolidLift"/> above the frame's surface where it has one, else above its side of the outline; each band follows
+        /// the surface on its own (<see cref="AddOnSurface"/>).
+        /// </summary>
+        private static void Solid(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, List<double[]> outline, double degrees)
+        {
+            var radians = degrees * Math.PI / 180.0;
+            var ux = Math.Cos(radians);
+            var uy = Math.Sin(radians);
+            var count = outline.Count;
+            // u runs along the bands, v across them.
+            var u = new double[count];
+            var v = new double[count];
+            for (var index = 0; index < count; index++)
+            {
+                u[index] = outline[index][0] * ux + outline[index][1] * uy;
+                v[index] = -outline[index][0] * uy + outline[index][1] * ux;
+            }
+            var breaks = new List<double>(v);
+            for (var first = 0; first < count; first++)
+                for (var second = first + 2; second < count; second++)
+                    if ((first > 0 || second < count - 1) && SidesCross(outline, first, second, out var crossing))
+                        breaks.Add(v[first] + (v[(first + 1) % count] - v[first]) * crossing);
+            breaks.Sort();
+            var levels = new List<double>();
+            foreach (var level in breaks)
+            {
+                if (levels.Count > 0)
+                {
+                    var previous = levels[levels.Count - 1];
+                    if (level - previous < 1e-9)
+                        continue;
+                    var parts = (int)Math.Ceiling((level - previous) / SolidBand - 1e-9);
+                    for (var part = 1; part < parts; part++)
+                        levels.Add(previous + (level - previous) * part / parts);
+                }
+                levels.Add(level);
+            }
+            // Where a side crosses a level: its own corner on that level exactly, so next bands meet on the same points.
+            double[] SidePoint(int side, double level)
+            {
+                var next = (side + 1) % count;
+                if (level == v[side])
+                    return outline[side];
+                if (level == v[next])
+                    return outline[next];
+                var share = (level - v[side]) / (v[next] - v[side]);
+                return new[]
+                {
+                    outline[side][0] + (outline[next][0] - outline[side][0]) * share, outline[side][1] + (outline[next][1] - outline[side][1]) * share,
+                    outline[side][2] + (outline[next][2] - outline[side][2]) * share
+                };
+            }
+            double Along(int side, double level)
+            {
+                var next = (side + 1) % count;
+                return u[side] + (u[next] - u[side]) * (level - v[side]) / (v[next] - v[side]);
+            }
+            var sides = new List<int>();
+            for (var band = 0; band + 1 < levels.Count; band++)
+            {
+                var low = levels[band];
+                var high = levels[band + 1];
+                var middle = (low + high) / 2.0;
+                sides.Clear();
+                for (var index = 0; index < count; index++)
+                {
+                    var next = (index + 1) % count;
+                    if (Math.Min(v[index], v[next]) < middle && Math.Max(v[index], v[next]) > middle)
+                        sides.Add(index);
+                }
+                // Even-odd: between the first crossing and the second, the third and the fourth, and so on.
+                sides.Sort((a, b) => Along(a, middle).CompareTo(Along(b, middle)));
+                var triangles = new List<int[]>();
+                for (var pair = 0; pair + 1 < sides.Count; pair += 2)
+                {
+                    var ring = new List<double[]>
+                    {
+                        SidePoint(sides[pair], low), SidePoint(sides[pair + 1], low), SidePoint(sides[pair + 1], high), SidePoint(sides[pair], high)
+                    };
+                    // Where the band starts or ends in a corner of the outline, it is a triangle.
+                    for (var index = ring.Count - 1; index >= 0 && ring.Count > 2; index--)
+                    {
+                        var next = ring[(index + 1) % ring.Count];
+                        if (Math.Abs(ring[index][0] - next[0]) < 1e-9 && Math.Abs(ring[index][1] - next[1]) < 1e-9)
+                            ring.RemoveAt(index);
+                    }
+                    if (ring.Count < 3)
+                        continue;
+                    var first = mesh.Positions.Count / 3;
+                    foreach (var point in ring)
+                    {
+                        mesh.Positions.Add(point[0]);
+                        mesh.Positions.Add((frame?.SurfaceHeight(point[0], point[1]) ?? point[2]) + SolidLift);
+                        mesh.Positions.Add(point[1]);
+                        mesh.Uvs.Add(0.0);
+                        mesh.Uvs.Add(0.0);
+                    }
+                    for (var corner = 2; corner < ring.Count; corner++)
+                        triangles.Add(new[] { first, first + corner - 1, first + corner });
+                }
+                if (triangles.Count > 0)
+                    AddOnSurface(frame, mesh, triangles, SolidLift);
+            }
+        }
+
+        /// <summary>Whether two sides of an outline, each from its point to the next, cross within both, and where along the first.</summary>
+        private static bool SidesCross(List<double[]> outline, int first, int second, out double share)
+        {
+            var a = outline[first];
+            var b = outline[(first + 1) % outline.Count];
+            var c = outline[second];
+            var d = outline[(second + 1) % outline.Count];
+            double rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
+            var denominator = rx * sy - ry * sx;
+            share = 0.0;
+            if (Math.Abs(denominator) < 1e-12)
+                return false;
+            double qx = c[0] - a[0], qy = c[1] - a[1];
+            share = (qx * sy - qy * sx) / denominator;
+            var other = (qx * ry - qy * rx) / denominator;
+            return share > 0.0 && share < 1.0 && other > 0.0 && other < 1.0;
         }
 
         /// <summary>
@@ -820,25 +1791,35 @@ namespace OmsiMapEditor.OMSI
         /// </summary>
         internal static void AddArrow(OmsiGeneratedMesh mesh, double[] tail, double[] direction, double height, OmsiMarkingArrowKind kind)
         {
+            AddArrow(null, mesh, tail, direction, height, kind);
+        }
+
+        /// <param name="frame">Where it has a surface, each point of the arrow lies <see cref="Lift"/> above it instead; null for none.</param>
+        private static void AddArrow(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, double[] tail, double[] direction, double height, OmsiMarkingArrowKind kind)
+        {
             foreach (var part in ArrowShape(kind))
             {
                 var ring = part.ConvertAll(point => ArrowPoint(tail, direction, height, point));
                 var first = mesh.Positions.Count / 3;
                 foreach (var point in ring)
                 {
+                    var surface = frame?.SurfaceHeight(point[0], point[1]);
                     mesh.Positions.Add(point[0]);
-                    mesh.Positions.Add(height);
+                    mesh.Positions.Add(surface.HasValue ? surface.Value + Lift : height);
                     mesh.Positions.Add(point[1]);
                     mesh.Uvs.Add(0.0);
                     mesh.Uvs.Add(0.0);
                 }
-                foreach (var triangle in OmsiJunctionLayout.Triangulate(ring))
-                    OmsiJunctionLayout.AddUpward(mesh, first + triangle[0], first + triangle[1], first + triangle[2]);
+                var triangles = OmsiJunctionLayout.Triangulate(ring).ConvertAll(triangle => new[] { first + triangle[0], first + triangle[1], first + triangle[2] });
+                AddOnSurface(frame, mesh, triangles, Lift);
             }
         }
 
-        /// <summary>A flat strip along a path from one distance to another, <paramref name="offset"/> metres to its right.</summary>
-        private static void Strip(OmsiGeneratedMesh mesh, List<double[]> path, double[] distances, double from, double to, double offset, double width)
+        /// <summary>
+        /// A flat strip along a path from one distance to another, <paramref name="offset"/> metres to its right, at the
+        /// path's height or, where the frame has a surface, on it.
+        /// </summary>
+        private static void Strip(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, List<double[]> path, double[] distances, double from, double to, double offset, double width)
         {
             if (to - from < 0.01)
                 return;
@@ -867,9 +1848,11 @@ namespace OmsiMapEditor.OMSI
                 foreach (var side in new[] { -0.5, 0.5 })
                 {
                     var across = offset + side * width;
-                    mesh.Positions.Add(centre[index][0] + rightX * across);
-                    mesh.Positions.Add(centre[index][2] + Lift);
-                    mesh.Positions.Add(centre[index][1] + rightY * across);
+                    var x = centre[index][0] + rightX * across;
+                    var y = centre[index][1] + rightY * across;
+                    mesh.Positions.Add(x);
+                    mesh.Positions.Add((frame?.SurfaceHeight(x, y) ?? centre[index][2]) + Lift);
+                    mesh.Positions.Add(y);
                     mesh.Uvs.Add(side < 0.0 ? 0.0 : 1.0);
                     mesh.Uvs.Add(0.0);
                 }
@@ -1072,7 +2055,7 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>
         /// Where an arrow lies in the object frame: its tail, the direction it points and its height; false when its anchors
-        /// are gone or not on one arm.
+        /// are gone, not on one arm or free points, as arrows lie in the lanes between anchors of an arm.
         /// </summary>
         public static bool ArrowFrame(IReadOnlyList<OmsiMarkingAnchor> anchors, OmsiMarkingArrow arrow, out double[] tail, out double[] direction, out double height)
         {
@@ -1080,7 +2063,7 @@ namespace OmsiMapEditor.OMSI
             height = 0.0;
             var from = Find(anchors, arrow.From);
             var to = Find(anchors, arrow.To);
-            if (from == null || to == null || from.IsCrossing || to.IsCrossing || from.Arm != to.Arm)
+            if (from == null || to == null || from.IsCrossing || to.IsCrossing || from.IsFree || to.IsFree || from.Arm != to.Arm)
                 return false;
             var outX = -Math.Sin(from.InwardDegrees * Math.PI / 180.0);
             var outY = -Math.Cos(from.InwardDegrees * Math.PI / 180.0);
@@ -1135,8 +2118,18 @@ namespace OmsiMapEditor.OMSI
         /// <summary>How far beyond an arm's mouth arrows may lie: <see cref="ArrowReachMeters"/> beyond the arm's end of the junction.</summary>
         public static double ArrowReach(OmsiJunctionLayout layout, int arm)
         {
-            var junctionArm = layout.Arms[arm];
-            return ArrowReachMeters + Math.Max(0.0, junctionArm.Length - junctionArm.Mouth - OmsiJunctionLayout.ArmExtension);
+            return new OmsiJunctionMarkingFrame(layout).ArrowReach(arm);
+        }
+
+        /// <summary>
+        /// The anchors on either side of the lane of an arm around a point of the object frame, at the arm's mouth, or null;
+        /// as far beyond the mouth as the frame lets arrows lie.
+        /// </summary>
+        public static OmsiMarkingAnchor[] LaneAt(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, double x, double y)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            return LaneAt(anchors, x, y, frame.ArrowReach);
         }
 
         /// <summary>As <see cref="LaneAt(IReadOnlyList{OmsiMarkingAnchor}, double, double, double)"/>, with a reach for each arm.</summary>
@@ -1173,14 +2166,7 @@ namespace OmsiMapEditor.OMSI
         /// </summary>
         public static bool RunsIn(OmsiJunctionLayout layout, OmsiMarkingAnchor from, OmsiMarkingAnchor to)
         {
-            if (layout == null || from == null || to == null || from.Arm < 0 || from.Arm >= layout.Arms.Count || layout.Arms[from.Arm].Profile == null)
-                return true;
-            var middle = (from.Lateral + to.Lateral) / 2.0;
-            OmsiSplineLane nearest = null;
-            foreach (var lane in layout.Arms[from.Arm].Profile.Lanes)
-                if (lane.Kind == 0 && Math.Abs(lane.X - middle) <= HalfWidth(lane) && (nearest == null || Math.Abs(lane.X - middle) < Math.Abs(nearest.X - middle)))
-                    nearest = lane;
-            return nearest == null || nearest.Direction != 0;
+            return layout == null || new OmsiJunctionMarkingFrame(layout).RunsIn(from, to);
         }
 
         /// <summary>
@@ -1188,6 +2174,18 @@ namespace OmsiMapEditor.OMSI
         /// 0 for a line between arms or from a crossing.
         /// </summary>
         private static double BesideOffset(IReadOnlyList<OmsiMarkingAnchor> anchors, OmsiMarkingLine line, List<double[]> path, double width)
+        {
+            var side = BesideSide(anchors, line, path);
+            return side == 0.0 ? 0.0 : side > 0.0 ? width / 2.0 : -width / 2.0;
+        }
+
+        /// <summary>
+        /// Which side of a line lies in its arm away from the junction: 1 for the right of its way, -1 for the left, 0 for a line
+        /// not across one arm. A line across one arm runs between two anchors or free points of that arm (row anchors at its end or
+        /// mouth, or points set on it, on a star junction as on a road piece's three arms); the arm leaves the junction against the
+        /// inward direction at the line's start. Lines between arms or from a crossing have no such side.
+        /// </summary>
+        private static double BesideSide(IReadOnlyList<OmsiMarkingAnchor> anchors, OmsiMarkingLine line, List<double[]> path)
         {
             var from = Find(anchors, line.From);
             var to = Find(anchors, line.To);
@@ -1198,7 +2196,7 @@ namespace OmsiMapEditor.OMSI
             // The arm leaves the junction against its inward direction; right of the line is (dy, -dx).
             var outX = -Math.Sin(from.InwardDegrees * Math.PI / 180.0);
             var outY = -Math.Cos(from.InwardDegrees * Math.PI / 180.0);
-            return dy * outX - dx * outY >= 0.0 ? width / 2.0 : -width / 2.0;
+            return dy * outX - dx * outY >= 0.0 ? 1.0 : -1.0;
         }
 
         /// <summary>
@@ -1207,6 +2205,19 @@ namespace OmsiMapEditor.OMSI
         /// way where several lines join them; otherwise it runs straight.
         /// </summary>
         public static List<double[]> Outline(IReadOnlyList<OmsiMarkingAnchor> anchors, IList<OmsiMarkingLine> lines, OmsiMarkingArea area)
+        {
+            return OutlineIn(null, anchors, lines, area);
+        }
+
+        /// <summary>As <see cref="Outline(IReadOnlyList{OmsiMarkingAnchor}, IList{OmsiMarkingLine}, OmsiMarkingArea)"/>, with the lines' ways and heights from a frame.</summary>
+        public static List<double[]> Outline(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, IList<OmsiMarkingLine> lines, OmsiMarkingArea area)
+        {
+            if (frame == null)
+                throw new ArgumentNullException(nameof(frame));
+            return OutlineIn(frame, anchors, lines, area);
+        }
+
+        private static List<double[]> OutlineIn(IOmsiMarkingFrame frame, IReadOnlyList<OmsiMarkingAnchor> anchors, IList<OmsiMarkingLine> lines, OmsiMarkingArea area)
         {
             if (area == null || area.Corners.Count < 3)
                 return null;
@@ -1220,7 +2231,7 @@ namespace OmsiMapEditor.OMSI
             }
             var paths = new List<List<double[]>>();
             foreach (var line in lines ?? new List<OmsiMarkingLine>())
-                if (Path(anchors, line) is List<double[]> path)
+                if (PathIn(frame, anchors, line) is List<double[]> path)
                     paths.Add(path);
             var outline = new List<double[]>();
             for (var index = 0; index < corners.Count; index++)
@@ -1302,7 +2313,7 @@ namespace OmsiMapEditor.OMSI
         /// Fills an outline with stripes in a direction, cut along the outline: each stripe is laid in thin bands across it,
         /// each band from where the outline crosses its one edge to where it crosses the other.
         /// </summary>
-        private static void Hatch(OmsiGeneratedMesh mesh, List<double[]> outline, double degrees, double stroke, double gap)
+        private static void Hatch(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, List<double[]> outline, double degrees, double stroke, double gap)
         {
             var radians = degrees * Math.PI / 180.0;
             var ux = Math.Cos(radians);
@@ -1338,12 +2349,12 @@ namespace OmsiMapEditor.OMSI
                         for (var pair = 0; pair + 1 < after.Count; pair += 2)
                         {
                             var corner = mesh.Positions.Count / 3;
-                            AddAreaPoint(mesh, outline, ux, uy, before[pair], next - stroke / steps);
-                            AddAreaPoint(mesh, outline, ux, uy, before[pair + 1], next - stroke / steps);
-                            AddAreaPoint(mesh, outline, ux, uy, after[pair + 1], next);
-                            AddAreaPoint(mesh, outline, ux, uy, after[pair], next);
-                            OmsiJunctionLayout.AddUpward(mesh, corner, corner + 1, corner + 2);
-                            OmsiJunctionLayout.AddUpward(mesh, corner, corner + 2, corner + 3);
+                            AddAreaPoint(frame, mesh, outline, ux, uy, before[pair], next - stroke / steps);
+                            AddAreaPoint(frame, mesh, outline, ux, uy, before[pair + 1], next - stroke / steps);
+                            AddAreaPoint(frame, mesh, outline, ux, uy, after[pair + 1], next);
+                            AddAreaPoint(frame, mesh, outline, ux, uy, after[pair], next);
+                            AddOnSurface(frame, mesh, new List<int[]> { new[] { corner, corner + 1, corner + 2 }, new[] { corner, corner + 2, corner + 3 } },
+                                AreaLift);
                         }
                     before = after;
                 }
@@ -1364,28 +2375,199 @@ namespace OmsiMapEditor.OMSI
             return found;
         }
 
-        private static void AddAreaPoint(OmsiGeneratedMesh mesh, List<double[]> outline, double ux, double uy, double along, double across)
+        /// <summary>A point of an area at the height of the frame's surface there, or else of the outline round it.</summary>
+        private static void AddAreaPoint(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, List<double[]> outline, double ux, double uy, double along, double across)
         {
             var x = along * ux - across * uy;
             var y = along * uy + across * ux;
-            // The height of the outline round the point, weighted by nearness.
-            double weights = 0.0, sum = 0.0, height = double.NaN;
+            var surface = frame?.SurfaceHeight(x, y);
+            mesh.Positions.Add(x);
+            mesh.Positions.Add((surface ?? OutlineHeight(outline, x, y)) + AreaLift);
+            mesh.Positions.Add(y);
+            mesh.Uvs.Add(0.0);
+            mesh.Uvs.Add(0.0);
+        }
+
+        /// <summary>
+        /// Adds triangles over vertices already in the mesh, each <paramref name="lift"/> above the frame's surface where it has one. Where
+        /// that surface is not a plane under a triangle (the foot of a ramp, a lowered kerb, a crowned carriageway, a changing crossfall),
+        /// the triangles are split first, as a line's stretches are (<see cref="OnSurface"/>): an edge whose points every
+        /// <see cref="SurfaceStep"/>, or its halves' middles, leave its straight line by more than <see cref="SurfaceTolerance"/> is
+        /// split in both its triangles, and so is the longest edge of a triangle whose middle does, down to edges of
+        /// 2 × <see cref="SurfaceShortest"/>; each new point lies on the surface. An edge over a step of the surface (a lowered kerb) is
+        /// split on the step, its point at the top's edge, so the triangles on either side lie on their own level and none sinks into
+        /// the step. Without a surface (a star junction) or over a plane the triangles are added as given.
+        /// </summary>
+        private static void AddOnSurface(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, List<int[]> triangles, double lift)
+        {
+            if (frame != null)
+                FollowSurface(frame, mesh, triangles, lift);
+            foreach (var triangle in triangles)
+                OmsiJunctionLayout.AddUpward(mesh, triangle[0], triangle[1], triangle[2]);
+        }
+
+        /// <summary>Stops splitting a marking's triangles, whatever the surface; far more than a hatched band or an arrow needs.</summary>
+        private const int MostSurfaceSplits = 4000;
+
+        /// <summary>The surface jumping by more than this within a split's last tenth of a millimetre is a step, such as a kerb's face.</summary>
+        private const double SurfaceJump = 0.01;
+
+        private static void FollowSurface(IOmsiMarkingFrame frame, OmsiGeneratedMesh mesh, List<int[]> triangles, double lift)
+        {
+            var p = mesh.Positions;
+            double X(int vertex) => p[vertex * 3];
+            double Y(int vertex) => p[vertex * 3 + 2];
+            double Length(int a, int b) => Math.Sqrt(Square(X(b) - X(a)) + Square(Y(b) - Y(a)));
+            // Points put on a step lie at its top; seen from the foot, the surface there is the foot's, a millimetre towards it.
+            var onSteps = new HashSet<int>();
+            double H(int vertex, double towardX, double towardY)
+            {
+                var own = p[vertex * 3 + 1] - lift;
+                if (!onSteps.Contains(vertex))
+                    return own;
+                var distance = Math.Sqrt(Square(towardX - X(vertex)) + Square(towardY - Y(vertex)));
+                if (distance < 1e-9)
+                    return own;
+                return frame.SurfaceHeight(X(vertex) + (towardX - X(vertex)) / distance * 0.001, Y(vertex) + (towardY - Y(vertex)) / distance * 0.001) ?? own;
+            }
+            // Off the surface: the straight line between two vertices is as good as anything.
+            bool Leaves(double x, double y, double straight)
+            {
+                var surface = frame.SurfaceHeight(x, y);
+                return surface.HasValue && Math.Abs(surface.Value - straight) > SurfaceTolerance;
+            }
+            bool LeavesBetween(int a, int b, double ha, double hb, double from, double to, int depth)
+            {
+                if (Length(a, b) * (to - from) < 2.0 * SurfaceShortest || depth > 8)
+                    return false;
+                var share = (from + to) / 2.0;
+                return Leaves(X(a) + (X(b) - X(a)) * share, Y(a) + (Y(b) - Y(a)) * share, ha + (hb - ha) * share) ||
+                       LeavesBetween(a, b, ha, hb, from, share, depth + 1) || LeavesBetween(a, b, ha, hb, share, to, depth + 1);
+            }
+            var bends = new Dictionary<long, bool>();
+            bool Bends(int a, int b)
+            {
+                var key = (long)Math.Min(a, b) * 0x100000000L + Math.Max(a, b);
+                if (bends.TryGetValue(key, out var known))
+                    return known;
+                var result = false;
+                var length = Length(a, b);
+                if (length >= 2.0 * SurfaceShortest)
+                {
+                    double ha = H(a, X(b), Y(b)), hb = H(b, X(a), Y(a));
+                    var count = Math.Max(1, OmsiRoadPieceLayout.StepCount(length / SurfaceStep - 1e-9));
+                    for (var step = 1; step <= count && !result; step++)
+                    {
+                        double from = (double)(step - 1) / count, to = (double)step / count;
+                        result = step < count && Leaves(X(a) + (X(b) - X(a)) * to, Y(a) + (Y(b) - Y(a)) * to, ha + (hb - ha) * to) ||
+                                 LeavesBetween(a, b, ha, hb, from, to, 0);
+                    }
+                }
+                bends[key] = result;
+                return result;
+            }
+            // A triangle whose middle leaves its plane gets its longest edge split.
+            bool MiddleLeaves(int[] triangle)
+            {
+                var x = (X(triangle[0]) + X(triangle[1]) + X(triangle[2])) / 3.0;
+                var y = (Y(triangle[0]) + Y(triangle[1]) + Y(triangle[2])) / 3.0;
+                return Leaves(x, y, (H(triangle[0], x, y) + H(triangle[1], x, y) + H(triangle[2], x, y)) / 3.0);
+            }
+            for (var split = 0; split < MostSurfaceSplits; split++)
+            {
+                int bestA = -1, bestB = -1;
+                var bestLength = 0.0;
+                foreach (var triangle in triangles)
+                {
+                    int longestA = -1, longestB = -1;
+                    var longest = 0.0;
+                    for (var corner = 0; corner < 3; corner++)
+                    {
+                        int a = triangle[corner], b = triangle[(corner + 1) % 3];
+                        var length = Length(a, b);
+                        if (length > longest)
+                        {
+                            longest = length;
+                            longestA = a;
+                            longestB = b;
+                        }
+                        if (length > bestLength && Bends(a, b))
+                        {
+                            bestLength = length;
+                            bestA = a;
+                            bestB = b;
+                        }
+                    }
+                    if (longest > bestLength && longest >= 2.0 * SurfaceShortest && MiddleLeaves(triangle))
+                    {
+                        bestLength = longest;
+                        bestA = longestA;
+                        bestB = longestB;
+                    }
+                }
+                if (bestA < 0)
+                    return;
+                // Where the surface jumps along the edge, the point goes on the jump, at its top; else in the middle.
+                double low = 0.0, high = 1.0;
+                double lowHeight = H(bestA, X(bestB), Y(bestB)), highHeight = H(bestB, X(bestA), Y(bestA));
+                for (var halving = 0; halving < 40 && (high - low) * bestLength > 1e-4; halving++)
+                {
+                    var share = (low + high) / 2.0;
+                    var middleHeight = frame.SurfaceHeight(X(bestA) + (X(bestB) - X(bestA)) * share, Y(bestA) + (Y(bestB) - Y(bestA)) * share) ??
+                                       lowHeight + (highHeight - lowHeight) * 0.5;
+                    if (Math.Abs(middleHeight - lowHeight) > Math.Abs(highHeight - middleHeight))
+                    {
+                        high = share;
+                        highHeight = middleHeight;
+                    }
+                    else
+                    {
+                        low = share;
+                        lowHeight = middleHeight;
+                    }
+                }
+                var jump = Math.Abs(highHeight - lowHeight) > SurfaceJump;
+                // On the top's side of the jump, by at most a tenth of a millimetre.
+                var at = !jump ? 0.5 : highHeight > lowHeight ? high : low;
+                double x = X(bestA) + (X(bestB) - X(bestA)) * at, y = Y(bestA) + (Y(bestB) - Y(bestA)) * at;
+                var middle = p.Count / 3;
+                p.Add(x);
+                p.Add((jump ? Math.Max(lowHeight, highHeight) : frame.SurfaceHeight(x, y) ?? (H(bestA, x, y) + H(bestB, x, y)) / 2.0) + lift);
+                p.Add(y);
+                mesh.Uvs.Add(mesh.Uvs[bestA * 2] + (mesh.Uvs[bestB * 2] - mesh.Uvs[bestA * 2]) * at);
+                mesh.Uvs.Add(mesh.Uvs[bestA * 2 + 1] + (mesh.Uvs[bestB * 2 + 1] - mesh.Uvs[bestA * 2 + 1]) * at);
+                if (jump)
+                    onSteps.Add(middle);
+                for (var index = triangles.Count - 1; index >= 0; index--)
+                {
+                    var triangle = triangles[index];
+                    for (var corner = 0; corner < 3; corner++)
+                    {
+                        int a = triangle[corner], b = triangle[(corner + 1) % 3];
+                        if (!(a == bestA && b == bestB || a == bestB && b == bestA))
+                            continue;
+                        var c = triangle[(corner + 2) % 3];
+                        triangles[index] = new[] { a, middle, c };
+                        triangles.Add(new[] { middle, b, c });
+                        break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>The height of an outline round a point, weighted by nearness.</summary>
+        private static double OutlineHeight(List<double[]> outline, double x, double y)
+        {
+            double weights = 0.0, sum = 0.0;
             foreach (var point in outline)
             {
                 var squared = Square(point[0] - x) + Square(point[1] - y);
                 if (squared < 1e-8)
-                {
-                    height = point[2];
-                    break;
-                }
+                    return point[2];
                 weights += 1.0 / squared;
                 sum += point[2] / squared;
             }
-            mesh.Positions.Add(x);
-            mesh.Positions.Add((double.IsNaN(height) ? sum / weights : height) + AreaLift);
-            mesh.Positions.Add(y);
-            mesh.Uvs.Add(0.0);
-            mesh.Uvs.Add(0.0);
+            return sum / weights;
         }
 
         private static double[] At(List<double[]> path, double[] distances, double distance)
@@ -1542,7 +2724,7 @@ namespace OmsiMapEditor.OMSI
         /// The anchors bounding the lanes that come into the junction on an arm, left and right, or null without such lanes.
         /// In the arm's frame lanes against the profile's direction run in (the layout turns profiles of incoming roads over).
         /// </summary>
-        private static OmsiMarkingAnchor[] Inbound(OmsiSplineProfile profile, List<OmsiMarkingAnchor> row)
+        internal static OmsiMarkingAnchor[] Inbound(OmsiSplineProfile profile, List<OmsiMarkingAnchor> row)
         {
             if (profile == null || row.Count < 2)
                 return null;
@@ -1590,7 +2772,13 @@ namespace OmsiMapEditor.OMSI
         /// </summary>
         public static string Write(IEnumerable<OmsiMarkingLine> lines)
         {
-            var text = new StringBuilder(Prefix);
+            return Write(lines, Prefix);
+        }
+
+        /// <summary>As <see cref="Write(IEnumerable{OmsiMarkingLine})"/>, after another prefix.</summary>
+        internal static string Write(IEnumerable<OmsiMarkingLine> lines, string prefix)
+        {
+            var text = new StringBuilder(prefix);
             var first = true;
             foreach (var line in lines)
             {
@@ -1613,13 +2801,19 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The markings in the text of a .sco; none without a markings line. Lines it cannot read are left out.</summary>
         public static List<OmsiMarkingLine> Read(string scoText)
         {
+            return Read(scoText, Prefix);
+        }
+
+        /// <summary>As <see cref="Read(string)"/>, from the line after another prefix.</summary>
+        internal static List<OmsiMarkingLine> Read(string scoText, string prefix)
+        {
             var lines = new List<OmsiMarkingLine>();
             foreach (var raw in (scoText ?? string.Empty).Split('\n'))
             {
                 var text = raw.Trim();
-                if (!text.StartsWith(Prefix, StringComparison.Ordinal))
+                if (!text.StartsWith(prefix, StringComparison.Ordinal))
                     continue;
-                foreach (var part in text.Substring(Prefix.Length).Split(';'))
+                foreach (var part in text.Substring(prefix.Length).Split(';'))
                 {
                     var words = part.Trim().Split(' ');
                     if (words.Length < 2)
@@ -1658,7 +2852,13 @@ namespace OmsiMapEditor.OMSI
         /// </summary>
         public static string WriteAreas(IEnumerable<OmsiMarkingArea> areas)
         {
-            var text = new StringBuilder(AreasPrefix);
+            return WriteAreas(areas, AreasPrefix);
+        }
+
+        /// <summary>As <see cref="WriteAreas(IEnumerable{OmsiMarkingArea})"/>, after another prefix.</summary>
+        internal static string WriteAreas(IEnumerable<OmsiMarkingArea> areas, string prefix)
+        {
+            var text = new StringBuilder(prefix);
             var first = true;
             foreach (var area in areas)
             {
@@ -1672,13 +2872,19 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The marked areas in the text of a .sco; none without an areas line. Areas it cannot read are left out.</summary>
         public static List<OmsiMarkingArea> ReadAreas(string scoText)
         {
+            return ReadAreas(scoText, AreasPrefix);
+        }
+
+        /// <summary>As <see cref="ReadAreas(string)"/>, from the line after another prefix.</summary>
+        internal static List<OmsiMarkingArea> ReadAreas(string scoText, string prefix)
+        {
             var areas = new List<OmsiMarkingArea>();
             foreach (var raw in (scoText ?? string.Empty).Split('\n'))
             {
                 var text = raw.Trim();
-                if (!text.StartsWith(AreasPrefix, StringComparison.Ordinal))
+                if (!text.StartsWith(prefix, StringComparison.Ordinal))
                     continue;
-                foreach (var part in text.Substring(AreasPrefix.Length).Split(';'))
+                foreach (var part in text.Substring(prefix.Length).Split(';'))
                 {
                     var words = part.Trim().Split(' ');
                     var fill = words.Length == 3 ? OmsiMarkingFillInfo.ByKey(words[0]) : null;
@@ -1700,7 +2906,13 @@ namespace OmsiMapEditor.OMSI
         /// </summary>
         public static string WriteArrows(IEnumerable<OmsiMarkingArrow> arrows)
         {
-            var text = new StringBuilder(ArrowsPrefix);
+            return WriteArrows(arrows, ArrowsPrefix);
+        }
+
+        /// <summary>As <see cref="WriteArrows(IEnumerable{OmsiMarkingArrow})"/>, after another prefix.</summary>
+        internal static string WriteArrows(IEnumerable<OmsiMarkingArrow> arrows, string prefix)
+        {
+            var text = new StringBuilder(prefix);
             var first = true;
             foreach (var arrow in arrows)
             {
@@ -1716,13 +2928,19 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The arrows in the text of a .sco; none without an arrows line. Arrows it cannot read are left out.</summary>
         public static List<OmsiMarkingArrow> ReadArrows(string scoText)
         {
+            return ReadArrows(scoText, ArrowsPrefix);
+        }
+
+        /// <summary>As <see cref="ReadArrows(string)"/>, from the line after another prefix.</summary>
+        internal static List<OmsiMarkingArrow> ReadArrows(string scoText, string prefix)
+        {
             var arrows = new List<OmsiMarkingArrow>();
             foreach (var raw in (scoText ?? string.Empty).Split('\n'))
             {
                 var text = raw.Trim();
-                if (!text.StartsWith(ArrowsPrefix, StringComparison.Ordinal))
+                if (!text.StartsWith(prefix, StringComparison.Ordinal))
                     continue;
-                foreach (var part in text.Substring(ArrowsPrefix.Length).Split(';'))
+                foreach (var part in text.Substring(prefix.Length).Split(';'))
                 {
                     var words = part.Trim().Split(' ');
                     var lane = words[0].Split('~');
@@ -1740,14 +2958,88 @@ namespace OmsiMapEditor.OMSI
         }
 
         /// <summary>
+        /// The worn picture (<see cref="OmsiMarkingWear.Bitmap"/>) of a texture of the markings by its name, in its colour
+        /// (<see cref="PaintOf"/>), worn after the object's seed mixed with the name.
+        /// </summary>
+        public static byte[] MarkingBitmap(string texture, uint objectSeed)
+        {
+            PaintOf(texture, out var red, out var green, out var blue);
+            return OmsiMarkingWear.Bitmap(red, green, blue, OmsiMarkingWear.SeedOf(objectSeed, texture));
+        }
+
+        /// <summary>
+        /// The plain picture (<see cref="PlainBitmap"/>) of a texture of the markings by its name, in its colour (<see cref="PaintOf"/>): what
+        /// a star junction writes for a profile's strip in a texture of that name, such as the road builder's lines, which do not wear.
+        /// </summary>
+        public static byte[] PlainMarkingBitmap(string texture)
+        {
+            PaintOf(texture, out var red, out var green, out var blue);
+            return PlainBitmap(red, green, blue);
+        }
+
+        /// <summary>
+        /// The colour of a texture of the markings by its name, the one place it is set: <see cref="YellowTexture"/> yellow (RGB 245, 190, 30),
+        /// <see cref="RedTexture"/> red (170, 60, 50) and any other white (240, 240, 235).
+        /// </summary>
+        private static void PaintOf(string texture, out byte red, out byte green, out byte blue)
+        {
+            if (string.Equals(texture, YellowTexture, StringComparison.OrdinalIgnoreCase))
+            {
+                red = 245;
+                green = 190;
+                blue = 30;
+            }
+            else if (string.Equals(texture, RedTexture, StringComparison.OrdinalIgnoreCase))
+            {
+                red = 170;
+                green = 60;
+                blue = 50;
+            }
+            else
+            {
+                red = 240;
+                green = 240;
+                blue = 235;
+            }
+        }
+
+        /// <summary>True for the name of a texture of the markings: <see cref="WhiteTexture"/>, <see cref="YellowTexture"/> or <see cref="RedTexture"/>.</summary>
+        public static bool IsMarkingTexture(string texture)
+        {
+            return string.Equals(texture, WhiteTexture, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(texture, YellowTexture, StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(texture, RedTexture, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
         /// A small plain picture for the strips, a 24-bit BMP 8 pixels square, as OMSI reads them; the editor writes it
         /// next to the junction, so no texture of the game is copied.
         /// </summary>
         public static byte[] PlainBitmap(byte red, byte green, byte blue)
         {
             const int size = 8;
-            const int rowBytes = size * 3;
-            const int pixelBytes = rowBytes * size;
+            var pixels = new byte[size * size * 3];
+            for (var pixel = 0; pixel < size * size; pixel++)
+            {
+                pixels[pixel * 3] = blue;
+                pixels[pixel * 3 + 1] = green;
+                pixels[pixel * 3 + 2] = red;
+            }
+            return Bitmap24(size, size, pixels);
+        }
+
+        /// <summary>
+        /// A 24-bit BMP of pixels in blue, green, red order, rows from the bottom; each row is padded to whole 4 bytes.
+        /// </summary>
+        internal static byte[] Bitmap24(int width, int height, byte[] pixels)
+        {
+            if (pixels == null)
+                throw new ArgumentNullException(nameof(pixels));
+            if (width < 1 || height < 1 || pixels.Length != width * height * 3)
+                throw new ArgumentException("The pixels do not fill a picture of " + width + " by " + height + ".", nameof(pixels));
+            var rowBytes = width * 3;
+            var padding = (4 - rowBytes % 4) % 4;
+            var pixelBytes = (rowBytes + padding) * height;
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
             {
@@ -1757,8 +3049,8 @@ namespace OmsiMapEditor.OMSI
                 writer.Write(0);
                 writer.Write(54);
                 writer.Write(40);
-                writer.Write(size);
-                writer.Write(size);
+                writer.Write(width);
+                writer.Write(height);
                 writer.Write((short)1);
                 writer.Write((short)24);
                 writer.Write(0);
@@ -1767,11 +3059,11 @@ namespace OmsiMapEditor.OMSI
                 writer.Write(2835);
                 writer.Write(0);
                 writer.Write(0);
-                for (var pixel = 0; pixel < size * size; pixel++)
+                for (var row = 0; row < height; row++)
                 {
-                    writer.Write(blue);
-                    writer.Write(green);
-                    writer.Write(red);
+                    writer.Write(pixels, row * rowBytes, rowBytes);
+                    for (var pad = 0; pad < padding; pad++)
+                        writer.Write((byte)0);
                 }
                 writer.Flush();
                 return stream.ToArray();

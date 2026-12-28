@@ -16,7 +16,7 @@ namespace OmsiMapEditor.UI
             "place-object-menu-item", "delete-object-menu-item", "refit-terrain-menu-item",
             "test-junction-menu-item", "tee-junction-menu-item", "cross-junction-menu-item",
             "undo-menu-item", "redo-menu-item",
-            "satellite-menu-item", "road-builder-menu-item", "check-map-menu-item"
+            "satellite-menu-item", "road-builder-menu-item", "rewrite-road-types-menu-item", "check-map-menu-item"
         };
 
         /// <summary>Sets the state of the entries; called on start, on every load of a map and whenever a menu is opened.</summary>

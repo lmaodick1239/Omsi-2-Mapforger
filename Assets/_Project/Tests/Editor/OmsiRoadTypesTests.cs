@@ -96,10 +96,10 @@ namespace OmsiMapEditor.Tests
             Assert.AreEqual(0, profile.Lanes[2].Direction);
             Assert.AreEqual(OmsiRoadTypeWriter.RoadHeight, profile.Lanes[2].Height, 1e-9);
 
-            // Two kerb faces, upright from road to kerb height at the edges of the carriageway.
-            var upright = profile.Strips.Where(strip => Math.Abs(strip.Points[0].X - strip.Points[1].X) < 1e-9).ToList();
+            // Two kerb faces from road to kerb height at the edges of the carriageway, leaning slightly onto the pavement (ADR 107).
+            var upright = profile.Strips.Where(strip => Math.Abs(strip.Points[0].X - strip.Points[1].X) < OmsiSplineSurface.MinimumWidth).ToList();
             Assert.AreEqual(2, upright.Count);
-            CollectionAssert.AreEquivalent(new[] { -3.25, 3.25 }, upright.Select(strip => Math.Round(strip.Points[0].X, 3)).ToArray());
+            CollectionAssert.AreEquivalent(new[] { -3.25, 3.25 }, upright.Select(strip => Math.Round(strip.Points.OrderBy(point => point.Height).First().X, 3)).ToArray());
 
             // The dashed centre line: an alpha texture repeating every 9 m, over the asphalt.
             var dash = profile.Textures.FindIndex(texture => texture.Path.EndsWith(OmsiRoadTypeWriter.DashTexture, StringComparison.OrdinalIgnoreCase));
@@ -144,7 +144,7 @@ namespace OmsiMapEditor.Tests
             var profile = Profile("drive back | median 4 | drive", out _);
 
             var grass = profile.Textures.FindIndex(texture => texture.Path.EndsWith("str_gruenstreifen.bmp", StringComparison.OrdinalIgnoreCase));
-            var level = profile.Strips.Where(strip => strip.TextureIndex == grass && Math.Abs(strip.Points[0].X - strip.Points[1].X) > 1e-6).ToList();
+            var level = profile.Strips.Where(strip => strip.TextureIndex == grass && Math.Abs(strip.Points[0].X - strip.Points[1].X) >= OmsiSplineSurface.MinimumWidth).ToList();
             Assert.AreEqual(2, level.Count);
             // Each half ends at the kerb texture by its own carriageway.
             Assert.AreEqual(0.973, level[0].Points[0].U, 1e-6);
@@ -666,6 +666,39 @@ namespace OmsiMapEditor.Tests
             // Rows do not change the profile.
             Assert.AreEqual(OmsiRoadTypeWriter.Write(OmsiRoadType.Parse("walk 3 | drive 3.25 back | median 2 | drive 3.25 | walk 3")).Sli.Split('\n').Skip(2).ToArray(),
                 OmsiRoadTypeWriter.Write(type).Sli.Split('\n').Skip(2).ToArray());
+        }
+
+        [Test]
+        public void KerbFacesLeanSoOpenOmsiCanFitTheTerrainToThem()
+        {
+            // openOMSI builds a height field from the profile; an upright kerb face (same x, two heights) collapses there.
+            var sli = OmsiRoadTypeWriter.Write(OmsiRoadType.Parse(TwoLanes)).Sli;
+            var lines = sli.Split('\n').Select(line => line.Trim()).ToList();
+            var profiles = new List<List<double[]>>();
+            for (var index = 0; index < lines.Count; index++)
+            {
+                if (lines[index] == "[profile]")
+                    profiles.Add(new List<double[]>());
+                else if (lines[index] == "[profilepnt]" && profiles.Count > 0)
+                    profiles[profiles.Count - 1].Add(new[] { double.Parse(lines[index + 1], System.Globalization.CultureInfo.InvariantCulture), double.Parse(lines[index + 2], System.Globalization.CultureInfo.InvariantCulture) });
+            }
+
+            Assert.IsNotEmpty(profiles);
+            var raisedEdges = new List<double>();
+            foreach (var points in profiles)
+                for (var index = 0; index + 1 < points.Count; index++)
+                {
+                    var a = points[index];
+                    var b = points[index + 1];
+                    Assert.IsFalse(Math.Abs(a[0] - b[0]) < 1e-9 && Math.Abs(a[1] - b[1]) > 1e-9, "upright face at x = " + a[0]);
+                    if (Math.Abs(a[1] - b[1]) > 1e-9)
+                        raisedEdges.Add(Math.Abs(a[1] > b[1] ? a[0] : b[0]));
+                }
+
+            // The carriageway is 6.5 m wide: the pavement top begins a little out on the pavement from the kerb line at 3.25 m. 
+            Assert.AreEqual(2, raisedEdges.Count);
+            foreach (var edge in raisedEdges)
+                Assert.AreEqual(3.25 + OmsiRoadTypeWriter.KerbBatterMeters, edge, 1e-6);
         }
     }
 }

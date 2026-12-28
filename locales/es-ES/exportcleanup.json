@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "¿Eliminar versiones antiguas de objetos?",
+  "export.cleanup.text": "Carpetas con versiones antiguas de objetos creados en {folder}: {count} ({size} en total, hasta {freed} se liberan en el disco). Ningún archivo de este proyecto, ningún mapa de la instalación, ninguna exportación ni el historial de deshacer las nombra. Eliminar no se puede deshacer. No se miran los proyectos con el mismo nombre en otros sitios.",
+  "export.cleanup.more": "... y {count} más",
+  "export.cleanup.keep": "Conservar",
+  "export.cleanup.delete": "Eliminar",
+  "export.cleanup.status.deleted": "Carpetas de objetos antiguas eliminadas: {count}, hasta {freed} liberados{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "No se pudieron buscar versiones antiguas de objetos: {reason}"
+}

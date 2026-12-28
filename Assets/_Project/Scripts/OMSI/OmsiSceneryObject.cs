@@ -74,6 +74,17 @@ namespace OmsiMapEditor.OMSI
         /// <summary>Height above the object's origin.</summary>
         public double Height { get; internal set; }
 
+        /// <summary>
+        /// Rise per metre at the path's start and end (fields 7 and 8; 0.04 is 4 %): the height after s metres of length L is
+        /// <c>Height + g0·s + (g1 − g0)·s² / 2L</c>, as openOMSI lays an object's path (LaneBuilder::arc_with_gradients).
+        /// </summary>
+        public double GradientStart { get; internal set; }
+
+        public double GradientEnd { get; internal set; }
+
+        /// <summary>Height above the object's origin at the path's end.</summary>
+        public double EndHeight => Height + (GradientStart + GradientEnd) * 0.5 * LengthMeters;
+
         /// <summary>0 for roads, 1 for pedestrians, 2 for rails, as in a .sli.</summary>
         public int Kind { get; internal set; }
 
@@ -284,6 +295,7 @@ namespace OmsiMapEditor.OMSI
                             result.Paths.Add(lastPath = new OmsiObjectPath
                             {
                                 X = path[0], Y = path[1], Height = path[2], HeadingDegrees = path[3], RadiusMeters = path[4], LengthMeters = path[5],
+                                GradientStart = path[6], GradientEnd = path[7],
                                 Kind = (int)path[8], WidthMeters = path[9],
                                 Direction = values.Count > 10 && double.TryParse(values[10], NumberStyles.Float, CultureInfo.InvariantCulture, out var direction) ? (int)direction : 0,
                                 Blinker = values.Count > 11 && double.TryParse(values[11], NumberStyles.Float, CultureInfo.InvariantCulture, out var blinker) ? (int)blinker : 0
@@ -434,6 +446,104 @@ namespace OmsiMapEditor.OMSI
             this.installationRoot = Path.GetFullPath(installationRoot);
         }
 
+        // Keyed by asset path with the .sco's write time and length: a folder removed after a failed insertion may be written again under
+        // the same path with other content.
+        private readonly Dictionary<string, KeyValuePair<string, OmsiObjectSurface>> surfaces =
+            new Dictionary<string, KeyValuePair<string, OmsiObjectSurface>>(StringComparer.OrdinalIgnoreCase);
+
+        private string SurfaceStamp(string assetPath)
+        {
+            try
+            {
+                var info = new FileInfo(OmsiRelativePath.Resolve(installationRoot, assetPath));
+                return info.Exists ? info.LastWriteTimeUtc.Ticks + ":" + info.Length : "missing";
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is ArgumentException ||
+                                              exception is NotSupportedException)
+            {
+                return "unreadable";
+            }
+        }
+
+        /// <summary>
+        /// The top of a road piece made here (ADR 106) as triangles with heights in the object frame, so the terrain can follow its slope and
+        /// cant; null for every other object, for which the terrain keeps fitting the object's plane, and when its files cannot be read.
+        /// </summary>
+        public OmsiObjectSurface Surface(string assetPath)
+        {
+            if (string.IsNullOrWhiteSpace(assetPath))
+                return null;
+            var stamp = SurfaceStamp(assetPath);
+            if (surfaces.TryGetValue(assetPath, out var cached) && cached.Key == stamp)
+                return cached.Value;
+            OmsiObjectSurface surface = null;
+            try
+            {
+                var scoPath = OmsiRelativePath.Resolve(installationRoot, assetPath);
+                if (File.Exists(scoPath))
+                {
+                    var bytes = File.ReadAllBytes(scoPath);
+                    if (OmsiGeneratedObjects.KindOf(bytes) == OmsiGeneratedObjectKind.RoadPiece)
+                    {
+                        var sceneryObject = OmsiSceneryObject.Parse(bytes);
+                        var modelFolder = Path.Combine(Path.GetDirectoryName(scoPath), "model");
+                        var triangles = new List<double>();
+                        foreach (var mesh in sceneryObject.Meshes)
+                        {
+                            var meshPath = Path.Combine(modelFolder, mesh.FileName.Replace('\\', Path.DirectorySeparatorChar));
+                            if (!File.Exists(meshPath))
+                                continue;
+                            var model = ParseXMesh(File.ReadAllBytes(meshPath));
+                            foreach (var index in CompleteTriangles(model.TriangleIndices, model.Positions.Count))
+                            {
+                                // Plan x = mesh X, plan y = mesh Z, height = mesh Y.
+                                triangles.Add(model.Positions[index][0]);
+                                triangles.Add(model.Positions[index][2]);
+                                triangles.Add(model.Positions[index][1]);
+                            }
+                        }
+                        if (triangles.Count > 0)
+                            surface = new OmsiObjectSurface(triangles);
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is IOException || exception is InvalidDataException || exception is UnauthorizedAccessException ||
+                                              exception is ArgumentException)
+            {
+                // Without its surface the piece is fitted like any junction, on its plane; the reason goes to the log.
+                Console.Error.WriteLine("The surface of " + assetPath + " cannot be read: " + exception.Message);
+                surface = null;
+            }
+            surfaces[assetPath] = new KeyValuePair<string, OmsiObjectSurface>(stamp, surface);
+            return surface;
+        }
+
+        // The text mesh read last, with its bytes: a road piece made again is read for its outline and then for its surface (ADR 106),
+        // and its model takes several milliseconds to parse. The mesh depends on nothing but the bytes, so the very same bytes give it
+        // back, also from another file such as a byte-equal copy of the piece.
+        private byte[] lastMeshBytes;
+        private OmsiXMesh lastMesh;
+
+        private OmsiXMesh ParseXMesh(byte[] bytes)
+        {
+            if (lastMesh != null && SameBytes(lastMeshBytes, bytes))
+                return lastMesh;
+            var mesh = OmsiXMesh.Parse(bytes);
+            lastMeshBytes = bytes;
+            lastMesh = mesh;
+            return mesh;
+        }
+
+        private static bool SameBytes(byte[] left, byte[] right)
+        {
+            if (left.Length != right.Length)
+                return false;
+            for (var index = 0; index < left.Length; index++)
+                if (left[index] != right[index])
+                    return false;
+            return true;
+        }
+
         /// <summary>The OMSI installation that contains a map folder (<c>OMSI 2\maps\Name</c>).</summary>
         public static string InstallationRootOfMap(string mapRootPath)
         {
@@ -540,7 +650,7 @@ namespace OmsiMapEditor.OMSI
                 }
                 else
                 {
-                    var mesh = OmsiXMesh.Parse(bytes);
+                    var mesh = ParseXMesh(bytes);
                     foreach (var index in CompleteTriangles(mesh.TriangleIndices, mesh.Positions.Count))
                         result.Add(new OmsiMapPoint(mesh.Positions[index][0], mesh.Positions[index][2]));
                 }

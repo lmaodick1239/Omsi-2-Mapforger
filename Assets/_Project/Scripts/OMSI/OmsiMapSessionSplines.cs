@@ -166,6 +166,32 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>Things to tell the user after the change, such as rules that name paths of the old profile.</summary>
         public List<string> Notes { get; } = new List<string>();
+
+        /// <summary>The text of every tile file the change wrote, before and after, such as to see what undoing or redoing it brings back.</summary>
+        public IEnumerable<string> TileTexts()
+        {
+            return OmsiObjectChange.FileState.MapTexts(Files);
+        }
+
+        /// <summary>The object files of the rows along roads that the change swaps in and out of tiles of an edited chrono variant.</summary>
+        public List<string> AssetPaths()
+        {
+            var paths = new List<string>();
+            void AddRows(List<OmsiSplineAttachmentRecord> rows)
+            {
+                if (rows == null)
+                    return;
+                foreach (var row in rows)
+                    if (!string.IsNullOrEmpty(row?.AssetPath))
+                        paths.Add(row.AssetPath);
+            }
+            foreach (var swap in ListSwaps)
+            {
+                AddRows(swap.RowsBefore);
+                AddRows(swap.RowsAfter);
+            }
+            return paths;
+        }
     }
 
     /// <summary>Outcome of deleting a spline: the change, or the references that prevented it.</summary>
@@ -210,6 +236,12 @@ namespace OmsiMapEditor.OMSI
     {
         /// <summary>The kind of reference a spline's neighbours hold to it; deleting the spline opens those ends instead.</summary>
         private const string SplineNeighbourReference = "spline neighbour";
+
+        /// <summary>True for the references a row of objects along a spline holds to it (<see cref="OmsiReferenceIndex"/>).</summary>
+        private static bool IsRowReference(string kind)
+        {
+            return kind == "attachment on spline" || kind == "repeated attachment on spline";
+        }
 
         // Splines with IDs from here on were built in this editor; only their terrain alignment is computed here.
         private int? firstNewId;
@@ -331,6 +363,16 @@ namespace OmsiMapEditor.OMSI
         public OmsiSplineChangeResult DeleteSpline(OmsiMapSummary summary, OmsiTileSummary tile, OmsiSplineRecord spline,
             OmsiReferenceIndex references = null)
         {
+            return DeleteSpline(summary, tile, spline, references, false);
+        }
+
+        /// <param name="rowsMoved">
+        /// True when the caller has already taken the rows along the road off the part that goes (a road piece, ADR 106 M1.8b): rows on the
+        /// spline do not block then; a row still anchored on it is a fault and throws.
+        /// </param>
+        internal OmsiSplineChangeResult DeleteSpline(OmsiMapSummary summary, OmsiTileSummary tile, OmsiSplineRecord spline, OmsiReferenceIndex references,
+            bool rowsMoved)
+        {
             if (summary == null)
                 throw new ArgumentNullException(nameof(summary));
             if (tile == null)
@@ -349,7 +391,7 @@ namespace OmsiMapEditor.OMSI
                     if (!neighbourFiles.Contains(reference.File))
                         neighbourFiles.Add(reference.File);
                 }
-                else
+                else if (!(rowsMoved && IsRowReference(reference.Kind)))
                     blockers.Add(reference);
             }
             if (blockers.Count > 0)
@@ -360,11 +402,21 @@ namespace OmsiMapEditor.OMSI
             var tilePath = OmsiRelativePath.Normalize(tile.FileName);
             var tileFile = files.Tile(tile.FileName);
             OmsiSplineView view = null;
+            var splineIndex = -1;
+            var counted = 0;
             foreach (var candidate in OmsiTileRecords.Of<OmsiSplineView>(tileFile))
+            {
                 if (candidate.Id == spline.Id)
+                {
                     view = candidate;
+                    splineIndex = counted;
+                }
+                counted++;
+            }
             if (view == null)
                 throw new InvalidOperationException("Spline " + spline.Id + " was not found in " + tile.FileName + ".");
+            if (rowsMoved && new List<OmsiSplineAttachmentView>(OmsiTileRecords.Of<OmsiSplineAttachmentView>(tileFile)).Exists(row => row.SplineIndex == splineIndex))
+                throw new InvalidOperationException("A row of objects is still anchored on spline " + spline.Id + ", which is to be deleted.");
 
             var change = new OmsiSplineChange(OmsiSplineChangeKind.Deletion);
             change.SplineIds.Add(spline.Id);
@@ -432,6 +484,16 @@ namespace OmsiMapEditor.OMSI
         public OmsiSplineChangeResult SplitSpline(OmsiMapSummary summary, OmsiTileSummary tile, OmsiSplineRecord spline, double distance,
             OmsiReferenceIndex references = null)
         {
+            return SplitSpline(summary, tile, spline, distance, references, false);
+        }
+
+        /// <param name="rowsMoved">
+        /// True when the caller has already left only rows on the spline that end before <paramref name="distance"/> (a road piece, ADR 106
+        /// M1.8b): they keep the spline's ID, start and index, so they do not block.
+        /// </param>
+        internal OmsiSplineChangeResult SplitSpline(OmsiMapSummary summary, OmsiTileSummary tile, OmsiSplineRecord spline, double distance,
+            OmsiReferenceIndex references, bool rowsMoved)
+        {
             if (summary == null)
                 throw new ArgumentNullException(nameof(summary));
             if (tile == null)
@@ -456,7 +518,7 @@ namespace OmsiMapEditor.OMSI
                     if (!neighbourFiles.Contains(reference.File))
                         neighbourFiles.Add(reference.File);
                 }
-                else
+                else if (!(rowsMoved && IsRowReference(reference.Kind)))
                     blockers.Add(reference);
             }
             if (blockers.Count > 0)
@@ -1363,6 +1425,8 @@ namespace OmsiMapEditor.OMSI
             var reach = TerrainShape.MaximumReachMeters + TerrainShape.ShoulderMeters + 30.0;
             var roads = new List<OmsiShapedRoad>();
             var junctions = new List<OmsiShapedJunction>();
+            // The connection points of each tile's objects, found once for every road end looking there.
+            var tilePorts = new Dictionary<OmsiTileSummary, List<OmsiJunctionPort>>();
             foreach (var tile in summary.Tiles)
             {
                 if (tile.X < minTileX - 2 || tile.X > maxTileX + 2 || tile.Y < minTileY - 2 || tile.Y > maxTileY + 2)
@@ -1374,8 +1438,8 @@ namespace OmsiMapEditor.OMSI
                     var profile = ShapeCatalogs().Get(spline.AssetPath);
                     if (profile == null || profile.RightEdge - profile.LeftEdge <= 0.0)
                         continue;
-                    var startPort = PortAt(summary, new OmsiSplineEnd(tile, spline, false));
-                    var endPort = PortAt(summary, new OmsiSplineEnd(tile, spline, true));
+                    var startPort = PortAt(summary, new OmsiSplineEnd(tile, spline, false), tilePorts);
+                    var endPort = PortAt(summary, new OmsiSplineEnd(tile, spline, true), tilePorts);
                     roads.Add(new OmsiShapedRoad(tile, spline, profile, size) { StartsAtObject = startPort != null, EndsAtObject = endPort != null });
                     foreach (var port in new[] { startPort, endPort })
                         if (port != null && port.Object.Id >= FirstNewId() && !junctions.Exists(junction => ReferenceEquals(junction.Object, port.Object)))
@@ -1500,7 +1564,7 @@ namespace OmsiMapEditor.OMSI
                 if (profile != null)
                     edge = Math.Max(edge, helper.Height + profile.EdgeHeight);
             }
-            return new OmsiShapedJunction(tile, item, outline.Contours, edge, tileSize);
+            return new OmsiShapedJunction(tile, item, outline.Contours, edge, tileSize, shapeOutlines.Surface(item.AssetPath));
         }
 
         /// <summary>
@@ -1689,6 +1753,15 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The connection point of a placed object, such as a junction, that a spline end lies on (ADR 024); or null.</summary>
         private OmsiJunctionPort PortAt(OmsiMapSummary summary, OmsiSplineEnd end)
         {
+            return PortAt(summary, end, null);
+        }
+
+        /// <summary>
+        /// <see cref="PortAt(OmsiMapSummary, OmsiSplineEnd)"/> with the points of each tile's objects, in their order, kept in
+        /// <paramref name="tilePorts"/> for the next end; without it they are found anew.
+        /// </summary>
+        private OmsiJunctionPort PortAt(OmsiMapSummary summary, OmsiSplineEnd end, Dictionary<OmsiTileSummary, List<OmsiJunctionPort>> tilePorts)
+        {
             ShapeCatalogs();
             var size = summary.TileSizeMeters;
             var position = end.Position(size);
@@ -1699,16 +1772,31 @@ namespace OmsiMapEditor.OMSI
             {
                 if (Math.Abs(tile.X - tileX) > 1 || Math.Abs(tile.Y - tileY) > 1)
                     continue;
-                foreach (var item in tile.Objects)
-                    foreach (var port in shapeJunctions.Ports(tile, item, size))
-                    {
-                        var dx = port.Position.X - position.X;
-                        var dy = port.Position.Y - position.Y;
-                        if (dx * dx + dy * dy <= tolerance * tolerance)
-                            return port;
-                    }
+                List<OmsiJunctionPort> ports = null;
+                if (tilePorts != null && !tilePorts.TryGetValue(tile, out ports))
+                {
+                    ports = new List<OmsiJunctionPort>();
+                    foreach (var item in tile.Objects)
+                        ports.AddRange(shapeJunctions.Ports(tile, item, size));
+                    tilePorts.Add(tile, ports);
+                }
+                foreach (var port in ports ?? PortsOf(tile, size))
+                {
+                    var dx = port.Position.X - position.X;
+                    var dy = port.Position.Y - position.Y;
+                    if (dx * dx + dy * dy <= tolerance * tolerance)
+                        return port;
+                }
             }
             return null;
+        }
+
+        /// <summary>The connection points of a tile's objects in their order, found one object at a time as they are asked for.</summary>
+        private IEnumerable<OmsiJunctionPort> PortsOf(OmsiTileSummary tile, double size)
+        {
+            foreach (var item in tile.Objects)
+                foreach (var port in shapeJunctions.Ports(tile, item, size))
+                    yield return port;
         }
 
         private static void Link(EditedFiles files, OmsiSplineEnd join, int newId, List<OmsiTileSummary> tiles)

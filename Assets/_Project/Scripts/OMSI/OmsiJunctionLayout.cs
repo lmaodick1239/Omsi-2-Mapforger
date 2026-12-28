@@ -416,6 +416,11 @@ namespace OmsiMapEditor.OMSI
         /// <summary>0 none, 2 left, 3 right, as OMSI's own junctions mark turning lanes.</summary>
         public int Blinker;
 
+        /// <summary>Rise per metre at the start and the end ([path] fields 7 and 8, see <see cref="OmsiObjectPath.GradientStart"/>); 0 for flat paths.</summary>
+        public double GradientStart;
+
+        public double GradientEnd;
+
         /// <summary>The way through (<see cref="OmsiLaneConnections.Key"/>) this arc is part of, or null for other paths.</summary>
         public string WayThrough;
 
@@ -477,6 +482,15 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>True for two arms facing away from each other: a transition between cross-sections, without ways to choose.</summary>
         public bool IsTransition { get; private set; }
+
+        /// <summary>
+        /// The carriageway's outline in plan as laid out, points (x, y) round it: each arm's carriageway across its end and the kerbs
+        /// round the corners between the arms. Empty for a transition. For free marking points (ADR 106).
+        /// </summary>
+        public IReadOnlyList<double[]> CarriagewayOutline { get; private set; } = new List<double[]>();
+
+        /// <summary>The kerbs round the corners between neighbouring arms as laid out, each as points (x, y); empty for a transition.</summary>
+        public IReadOnlyList<IReadOnlyList<double[]>> CornerKerbs { get; private set; } = new List<IReadOnlyList<double[]>>();
 
         /// <summary>
         /// How far out along each arm its lanes start or end their turns: at the nose of its median island (ADR 051), else
@@ -939,6 +953,11 @@ namespace OmsiMapEditor.OMSI
                 foreach (var point in corners[index].Kerb)
                     ring.Add(point);
             }
+            CarriagewayOutline = ring.ConvertAll(point => new[] { point.X, point.Y });
+            var kerbs = new List<IReadOnlyList<double[]>>();
+            foreach (var corner in corners)
+                kerbs.Add(corner.Kerb.ConvertAll(point => new[] { point.X, point.Y }));
+            CornerKerbs = kerbs;
             // The main road's surface runs across; an arm of another surface keeps its own beyond the main road's kerb on its side.
             var main = MainArm();
             var across = Point.Along(Arms[main], 0.0, 1.0);
@@ -1305,7 +1324,7 @@ namespace OmsiMapEditor.OMSI
         {
             const double barWidth = 0.5;
             const double barGap = 0.5;
-            var mesh = new OmsiGeneratedMesh { Texture = OmsiJunctionMarkings.WhiteTexture };
+            var mesh = new OmsiGeneratedMesh { Texture = OmsiJunctionMarkings.WhiteTexture, IsMarking = true };
             var height = section.RoadHeight + OmsiJunctionMarkings.Lift;
             var span = section.RoadLeft + section.RoadRight;
             var count = (int)Math.Floor((span + barGap) / (barWidth + barGap));
@@ -1355,7 +1374,7 @@ namespace OmsiMapEditor.OMSI
             const double broadWidth = 0.25;
             const double broadStroke = 3.0;
             const double broadGap = 1.5;
-            var mesh = new OmsiGeneratedMesh { Texture = OmsiJunctionMarkings.WhiteTexture };
+            var mesh = new OmsiGeneratedMesh { Texture = OmsiJunctionMarkings.WhiteTexture, IsMarking = true };
             var height = section.RoadHeight + OmsiJunctionMarkings.Lift;
             // Beside the turn lane, so the line lies on the carriageway the lane leaves.
             var line = plan.OnLeft ? section.MedianLeft : section.MedianRight;

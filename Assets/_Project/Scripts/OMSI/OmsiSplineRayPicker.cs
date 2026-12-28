@@ -18,9 +18,30 @@ namespace OmsiMapEditor.OMSI
         /// <param name="right">The right edge of the cross-section.</param>
         /// <param name="lift">How far the surface of the cross-section lies above the spline's height.</param>
         public OmsiSplineRibbon(object owner, double[] x, double[] y, double startHeight, double endHeight, double left, double right, double lift)
+            : this(owner, x, y, null, startHeight, endHeight, left, right, lift)
+        {
+        }
+
+        /// <summary>A ribbon whose centre line has its own height at every point, as a spline drawn along its height curve (openOMSI height_at).</summary>
+        /// <param name="heights">The centre line's height at each point of <paramref name="x"/>.</param>
+        public OmsiSplineRibbon(object owner, double[] x, double[] y, double[] heights, double left, double right, double lift)
+            : this(owner, x, y, heights ?? throw new ArgumentNullException(nameof(heights)), 0.0, 0.0, left, right, lift)
+        {
+        }
+
+        private OmsiSplineRibbon(object owner, double[] x, double[] y, double[] heights, double startHeight, double endHeight, double left, double right,
+            double lift)
         {
             if (x == null || y == null || x.Length != y.Length || x.Length < 2)
                 throw new ArgumentException("A ribbon needs at least two points with x and y each.");
+            if (heights != null && heights.Length != x.Length)
+                throw new ArgumentException("A ribbon needs one height per point.");
+            if (heights != null)
+            {
+                startHeight = heights[0];
+                endHeight = heights[heights.Length - 1];
+            }
+            Heights = heights;
             Owner = owner;
             X = x;
             Y = y;
@@ -38,8 +59,27 @@ namespace OmsiMapEditor.OMSI
                 MinY = Math.Min(MinY, y[index]);
                 MaxY = Math.Max(MaxY, y[index]);
             }
-            MinHeight = Math.Min(startHeight, endHeight) + lift;
-            MaxHeight = Math.Max(startHeight, endHeight) + lift;
+            var lowest = Math.Min(startHeight, endHeight);
+            var highest = Math.Max(startHeight, endHeight);
+            if (heights != null)
+                foreach (var height in heights)
+                {
+                    lowest = Math.Min(lowest, height);
+                    highest = Math.Max(highest, height);
+                }
+            MinHeight = lowest + lift;
+            MaxHeight = highest + lift;
+        }
+
+        /// <summary>The centre line's height at each point; null where it grows evenly from start to end.</summary>
+        public double[] Heights { get; }
+
+        /// <summary>The centre line's height at point <paramref name="index"/>.</summary>
+        public double HeightAtPoint(int index)
+        {
+            if (Heights != null)
+                return Heights[index];
+            return StartHeight + (EndHeight - StartHeight) * index / (X.Length - 1);
         }
 
         public object Owner { get; }
@@ -174,8 +214,8 @@ namespace OmsiMapEditor.OMSI
                 if (lengthSquared < 1e-12)
                     continue;
                 var length = Math.Sqrt(lengthSquared);
-                var low = ribbon.StartHeight + (ribbon.EndHeight - ribbon.StartHeight) * index / last;
-                var high = ribbon.StartHeight + (ribbon.EndHeight - ribbon.StartHeight) * (index + 1) / last;
+                var low = ribbon.HeightAtPoint(index);
+                var high = ribbon.HeightAtPoint(index + 1);
 
                 // The surface of the piece is taken level at its middle height first, then at the height under the point found.
                 var at = (low + high) * 0.5 + ribbon.Lift;

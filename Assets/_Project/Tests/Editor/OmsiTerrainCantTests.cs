@@ -44,11 +44,17 @@ namespace OmsiMapEditor.Tests
             var heights = new float[OmsiTerrain.Resolution * OmsiTerrain.Resolution];
             OmsiTerrainShaping.Shape(heights, 0, 0, 300, new[] { road }, new OmsiTerrainShapeSettings());
 
-            // Heading north the right side is east. A cant of 5 % lowers it by 0.2 m at the edge, 4 m out, and raises the left edge by as much; the
-            // ground 1 m outside either edge starts 5 cm below the kerb there. Under the middle nothing changes.
-            Assert.AreEqual(2.10, Height(heights, 30, 30), 1e-4);
-            Assert.AreEqual(2.10 - 0.20, Height(heights, 31, 30), 1e-4);
-            Assert.AreEqual(2.10 + 0.20, Height(heights, 29, 30), 1e-4);
+            // Heading north the right side is east. A cant of 5 % lowers it by 0.2 m at the edge, 4 m out, and raises the left edge by as much. Every
+            // grid point stays 15 cm below the lowest surface in the cells around it (ADR 107): under the middle and 1 m outside the right edge below
+            // the right edge at 1.95 m, 1 m outside the left edge below the middle at 2.15 m.
+            Assert.AreEqual(1.80, Height(heights, 30, 30), 1e-4);
+            Assert.AreEqual(1.80, Height(heights, 31, 30), 1e-4);
+            // The surface is sampled every quarter metre across: the sample nearest the middle in the left cell, 0.25 m left of it, lies
+            // 0.25 × 5 % = 1.25 cm higher, at 2.1625 m; the middle itself lies on the grid line, whose cells to the west do not reach it.
+            Assert.AreEqual(2.0125, Height(heights, 29, 30), 1e-3);
+            // 6 m outside, beyond the cells under the road, the shoulder starts 5 cm below the kerb on its side.
+            Assert.AreEqual(2.10 - 0.20, Height(heights, 32, 30), 1e-4);
+            Assert.AreEqual(2.10 + 0.20, Height(heights, 28, 30), 1e-4);
         }
     }
 }

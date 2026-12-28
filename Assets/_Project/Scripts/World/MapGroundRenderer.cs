@@ -265,6 +265,7 @@ namespace OmsiMapEditor.World
         private readonly List<OmsiTileSummary> queuedTerrainTiles = new List<OmsiTileSummary>();
         private string loadedInstallationRoot;
         private OmsiSplineProfileCatalog refreshProfiles;
+        private OmsiJunctionCatalog refreshJunctions;
         private readonly Dictionary<string, SplineTextureData> refreshTextures = new Dictionary<string, SplineTextureData>(StringComparer.OrdinalIgnoreCase);
         private Mesh tileMesh;
         private double tileSize;
@@ -340,6 +341,12 @@ namespace OmsiMapEditor.World
         private readonly HashSet<UnityEngine.Object> owned = new HashSet<UnityEngine.Object>();
         private bool groundVisible = true;
         private bool threeDimensional;
+
+        /// <summary>
+        /// True for splines whose terrain the editor fitted below their surface (ADR 107): they cut no alignment hole into the ground drawn here,
+        /// as openOMSI draws it uncut. Asked on the main thread only; null cuts every alignment hole.
+        /// </summary>
+        public Func<OmsiSplineRecord, bool> GroundFittedBelow { get; set; }
 
         // Heights by tile, for placing the 3D camera on the ground.
         private readonly Dictionary<long, OmsiTerrain> terrains = new Dictionary<long, OmsiTerrain>();
@@ -483,11 +490,27 @@ namespace OmsiMapEditor.World
             foreach (var tile in summary.Tiles)
                 tiles.Add(new KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>(tile, tile.Splines.ConvertAll(MapObjectRenderer.SnapshotRecord).ToArray()));
             var placements = Placements(summary);
+            // Asked here on the main thread, as the editor's answer reads its session; the worker only looks the splines up.
+            var fitted = FittedSplines(summary);
             loadingGeneration = generation;
             var size = tileSize;
             var progress = new GroundReadProgress { TotalTiles = tiles.Count };
             readProgress = progress;
-            loading = Task.Run(() => Read(tiles, placements, source, globalConfigRelativePath, installationRoot, size, profiles, progress));
+            loading = Task.Run(() => Read(tiles, placements, source, globalConfigRelativePath, installationRoot, size, profiles, fitted, progress));
+        }
+
+        /// <summary>The splines <see cref="GroundFittedBelow"/> names, or null when it is not set.</summary>
+        private Func<OmsiSplineRecord, bool> FittedSplines(OmsiMapSummary summary)
+        {
+            var ask = GroundFittedBelow;
+            if (ask == null)
+                return null;
+            var fittedIds = new HashSet<int>();
+            foreach (var tile in summary.Tiles)
+                foreach (var spline in tile.Splines)
+                    if (spline.AlignsTerrain && ask(spline))
+                        fittedIds.Add(spline.Id);
+            return spline => spline != null && fittedIds.Contains(spline.Id);
         }
 
         private static List<OmsiHolePlacement> Placements(OmsiMapSummary summary)
@@ -560,6 +583,7 @@ namespace OmsiMapEditor.World
             var neighborhood = ExpandNeighborhood(targetTiles);
             var placements = new List<OmsiHolePlacement>();
             var splines = new List<KeyValuePair<long, OmsiSplineRecord>>();
+            var fitted = FittedSplines(summary);
             foreach (var tile in summary.Tiles)
             {
                 var key = TileKey(tile.X, tile.Y);
@@ -594,7 +618,7 @@ namespace OmsiMapEditor.World
                 return new HoleRefreshResult
                 {
                     Generation = gen, TargetTiles = dirtyTiles, Signatures = updated,
-                    Masks = catalog.BuildForTiles(placements, splines, profiles, dirtyTiles, size)
+                    Masks = catalog.BuildForTiles(placements, splines, profiles, dirtyTiles, size, fitted)
                 };
             });
         }
@@ -1203,6 +1227,8 @@ namespace OmsiMapEditor.World
                 return true;
 
             refreshProfiles = refreshProfiles ?? new OmsiSplineProfileCatalog(loadedInstallationRoot);
+            // Object files may have been rewritten (a road piece built again), so their connection points are read anew for each refresh.
+            refreshJunctions = null;
             var existingMaterialKeys = new HashSet<string>(splineMaterials.Keys, StringComparer.OrdinalIgnoreCase);
 
             // Fast synchronous path: every profile and spline material is already cached, so no disk read or image decode happens.
@@ -1216,7 +1242,8 @@ namespace OmsiMapEditor.World
                 foreach (var tile in targetTiles)
                 {
                     var tileData = new TileData { X = tile.X, Y = tile.Y };
-                    AddSplines(tileData, tile.Splines.ToArray(), refreshProfiles, loadedInstallationRoot, data, existingMaterialKeys);
+                    var nearby = NearbyConnectionPoints(tile);
+                    AddSplines(tileData, tile.Splines.ToArray(), refreshProfiles, loadedInstallationRoot, data, nearby, existingMaterialKeys);
                     result.Tiles.Add(tileData);
                     pendingSplineTiles[TileKey(tile.X, tile.Y)] = tile;
                 }
@@ -1233,14 +1260,28 @@ namespace OmsiMapEditor.World
             foreach (var tile in targetTiles)
                 pendingSplineTiles[TileKey(tile.X, tile.Y)] = tile;
             var snapshot = new List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>>(pendingSplineTiles.Count);
+            var pendingKeys = new HashSet<long>();
             foreach (var tile in pendingSplineTiles.Values)
+            {
                 snapshot.Add(new KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>(tile, tile.Splines.ConvertAll(MapObjectRenderer.SnapshotRecord).ToArray()));
+                pendingKeys.Add(TileKey(tile.X, tile.Y));
+            }
+            var nearbyPlacements = new List<OmsiHolePlacement>();
+            if (holeSummary != null)
+            {
+                var neighborhood = ExpandNeighborhood(pendingKeys);
+                foreach (var other in holeSummary.Tiles)
+                    if (neighborhood.Contains(TileKey(other.X, other.Y)))
+                        foreach (var item in other.Objects)
+                            nearbyPlacements.Add(Placement(other, item));
+            }
             var cachedTextures = new Dictionary<string, SplineTextureData>(refreshTextures, StringComparer.OrdinalIgnoreCase);
             var gen = ++splineRefreshGeneration;
             splineUploads = null;
             var profiles = refreshProfiles;
             var root = loadedInstallationRoot;
-            splineRefreshTask = Task.Run(() => BuildSplineRefresh(gen, snapshot, profiles, root, existingMaterialKeys, cachedTextures));
+            var size = tileSize;
+            splineRefreshTask = Task.Run(() => BuildSplineRefresh(gen, snapshot, nearbyPlacements, profiles, root, size, existingMaterialKeys, cachedTextures));
             return true;
         }
 
@@ -1272,9 +1313,10 @@ namespace OmsiMapEditor.World
         }
 
         private static SplineRefreshResult BuildSplineRefresh(int generation, List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>> snapshot,
-            OmsiSplineProfileCatalog profiles, string installationRoot, HashSet<string> existingMaterialKeys,
-            Dictionary<string, SplineTextureData> cachedTextures)
+            List<OmsiHolePlacement> nearbyPlacements, OmsiSplineProfileCatalog profiles, string installationRoot, double tileSize,
+            HashSet<string> existingMaterialKeys, Dictionary<string, SplineTextureData> cachedTextures)
         {
+            var connections = ConnectionPointsOf(nearbyPlacements, snapshot, installationRoot, tileSize);
             var data = new GroundData();
             foreach (var pair in cachedTextures)
                 data.SplineTextures[pair.Key] = pair.Value;
@@ -1282,7 +1324,7 @@ namespace OmsiMapEditor.World
             foreach (var pair in snapshot)
             {
                 var tileData = new TileData { X = pair.Key.X, Y = pair.Key.Y };
-                AddSplines(tileData, pair.Value, profiles, installationRoot, data, existingMaterialKeys);
+                AddSplines(tileData, pair.Value, profiles, installationRoot, data, connections, existingMaterialKeys);
                 result.Tiles.Add(tileData);
             }
             foreach (var pair in data.SplineTextures)
@@ -1885,7 +1927,7 @@ namespace OmsiMapEditor.World
 
         private static GroundData Read(List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>> tiles, List<OmsiHolePlacement> placements,
             IOmsiFileSource source, string globalConfigRelativePath, string installationRoot, double tileSize,
-            OmsiSplineProfileCatalog profiles, GroundReadProgress progress = null)
+            OmsiSplineProfileCatalog profiles, Func<OmsiSplineRecord, bool> fitted, GroundReadProgress progress = null)
         {
             var data = new GroundData();
             var images = new Dictionary<string, PreparedGroundImage>(StringComparer.OrdinalIgnoreCase);
@@ -1905,6 +1947,8 @@ namespace OmsiMapEditor.World
             }
 
             profiles = profiles ?? new OmsiSplineProfileCatalog(installationRoot);
+            // Spline ends on a road piece's or junction's connection point stay open; only true open ends get an end face.
+            var connections = ConnectionPointsOf(placements, tiles, installationRoot, tileSize);
             foreach (var pair in tiles)
             {
                 var tile = pair.Key;
@@ -1938,12 +1982,12 @@ namespace OmsiMapEditor.World
                     if (source.FileExists(maskPath))
                         tileData.MaskPaths.Add(new KeyValuePair<int, string>(layer.Definition.Index, maskPath));
                 }
-                AddSplines(tileData, pair.Value, profiles, installationRoot, data);
+                AddSplines(tileData, pair.Value, profiles, installationRoot, data, connections);
                 data.Tiles.Add(tileData);
                 if (progress != null)
                     System.Threading.Interlocked.Increment(ref progress.CompletedTiles);
             }
-            AddTerrainHoles(data, tiles, placements, profiles, installationRoot, tileSize);
+            AddTerrainHoles(data, tiles, placements, profiles, installationRoot, tileSize, fitted);
             data.Problems.AddRange(profiles.SnapshotProblems());
             return data;
         }
@@ -1955,7 +1999,7 @@ namespace OmsiMapEditor.World
 
         /// <summary>Extrudes the splines of a tile and gathers their surfaces by texture.</summary>
         private static void AddSplines(TileData tile, OmsiSplineRecord[] splines, OmsiSplineProfileCatalog profiles, string installationRoot,
-            GroundData data, ISet<string> existingMaterialKeys = null)
+            GroundData data, OmsiConnectionPoints connections = null, ISet<string> existingMaterialKeys = null)
         {
             var batches = new Dictionary<string, SplineBatch>(StringComparer.OrdinalIgnoreCase);
             foreach (var spline in splines)
@@ -1972,7 +2016,9 @@ namespace OmsiMapEditor.World
                 }
                 var drawn = false;
                 // Upright strips, such as walls of cuttings, kerb faces and fences, matter in the 3D view.
-                foreach (var surface in OmsiSplineSurface.Build(spline, profile, true, true))
+                var closeStart = spline.PreviousId == 0 && !EndOnConnection(connections, tile, spline, false);
+                var closeEnd = spline.NextId == 0 && !EndOnConnection(connections, tile, spline, true);
+                foreach (var surface in OmsiSplineSurface.Build(spline, profile, true, closeStart, closeEnd))
                 {
                     var texture = profile.Textures[surface.TextureIndex];
                     var key = SplineTextureKey(texture);
@@ -2001,9 +2047,40 @@ namespace OmsiMapEditor.World
             }
         }
 
+        private static bool EndOnConnection(OmsiConnectionPoints connections, TileData tile, OmsiSplineRecord spline, bool atEnd)
+        {
+            if (connections == null)
+                return false;
+            OmsiMapGeometry.GetLocalFrameAt(spline, atEnd ? spline.LengthMeters : 0.0, out var point, out _);
+            return connections.Covers(tile.X, tile.Y, point.X, point.Y);
+        }
+
+        private static OmsiConnectionPoints ConnectionPointsOf(List<OmsiHolePlacement> placements,
+            List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>> tiles, string installationRoot, double tileSize)
+        {
+            if (string.IsNullOrWhiteSpace(installationRoot))
+                return null;
+            return OmsiConnectionPoints.Build(placements, tiles, new OmsiJunctionCatalog(installationRoot), tileSize);
+        }
+
+        /// <summary>The connection points that spline ends of a tile may lie on, from the objects of the tile and the tiles around it.</summary>
+        private OmsiConnectionPoints NearbyConnectionPoints(OmsiTileSummary tile)
+        {
+            if (holeSummary == null || string.IsNullOrWhiteSpace(loadedInstallationRoot))
+                return null;
+            refreshJunctions = refreshJunctions ?? new OmsiJunctionCatalog(loadedInstallationRoot);
+            var placements = new List<OmsiHolePlacement>();
+            foreach (var other in holeSummary.Tiles)
+                if (Math.Abs(other.X - tile.X) <= 1 && Math.Abs(other.Y - tile.Y) <= 1)
+                    foreach (var item in other.Objects)
+                        placements.Add(Placement(other, item));
+            var own = new List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>> { new KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>(tile, tile.Splines.ToArray()) };
+            return OmsiConnectionPoints.Build(placements, own, refreshJunctions, tileSize);
+        }
+
         /// <summary>Draws the terrain holes of objects and splines into masks of the tiles they reach.</summary>
         private static void AddTerrainHoles(GroundData data, List<KeyValuePair<OmsiTileSummary, OmsiSplineRecord[]>> tiles,
-            List<OmsiHolePlacement> placements, OmsiSplineProfileCatalog profiles, string installationRoot, double tileSize)
+            List<OmsiHolePlacement> placements, OmsiSplineProfileCatalog profiles, string installationRoot, double tileSize, Func<OmsiSplineRecord, bool> fitted)
         {
             var available = new HashSet<long>();
             foreach (var tile in data.Tiles)
@@ -2013,7 +2090,7 @@ namespace OmsiMapEditor.World
                 foreach (var spline in pair.Value)
                     splines.Add(new KeyValuePair<long, OmsiSplineRecord>(OmsiTerrainHoleCatalog.TileKey(pair.Key.X, pair.Key.Y), spline));
             var holes = new OmsiTerrainHoleCatalog(installationRoot);
-            var masks = holes.Build(placements, splines, profiles, available, tileSize);
+            var masks = holes.Build(placements, splines, profiles, available, tileSize, fitted);
             foreach (var tile in data.Tiles)
                 if (masks.TryGetValue(OmsiTerrainHoleCatalog.TileKey(tile.X, tile.Y), out var mask) && mask.HolePixelCount > 0)
                 {

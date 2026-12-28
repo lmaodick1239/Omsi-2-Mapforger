@@ -252,5 +252,15 @@
   "roadbuilder.window.note.width": "{kind} {lane} tem {fitted, number, 0.00} m de largura em vez de {original, number, 0.00} m, como o seu tipo permite.",
   "roadbuilder.window.note.lanes": "Só são tomadas as primeiras {limit} vias.",
   "roadbuilder.window.note.tracks": "As linhas fora da faixa de rodagem são omitidas.",
-  "roadbuilder.status.edit_foreign": "Construtor de estradas: {name} não está na pasta deste projeto; guarde-o como novo tipo."
+  "roadbuilder.status.edit_foreign": "Construtor de estradas: {name} não está na pasta deste projeto; guarde-o como novo tipo.",
+  "roadbuilder.rewrite.menu": "Reescrever tipos de estrada...",
+  "roadbuilder.rewrite.button": "Reescrever tipos de estrada",
+  "roadbuilder.rewrite.tooltip": "Reescreve cada tipo de estrada que este projeto criou com o MapWorks a partir da sua própria descrição, com o gerador atual, e atualiza as estradas que o usam. Um único passo de anular. Os tipos que não mudariam ficam como estão.",
+  "roadbuilder.rewrite.title": "Reescrever tipos de estrada",
+  "roadbuilder.rewrite.text": "Isto reescreve {types, plural, one {# tipo de estrada} other {# tipos de estrada}} deste projeto a partir das suas descrições com o gerador atual. {roads, plural, =0 {Nenhuma estrada deste mapa os usa.} one {# estrada deste mapa usa-os e é atualizada.} other {# estradas deste mapa usam-nos e são atualizadas.}} Os cruzamentos feitos com eles são refeitos; os tipos que não mudariam ficam como estão. Ctrl+Z anula tudo num só passo.",
+  "roadbuilder.rewrite.ok": "Reescrever",
+  "roadbuilder.rewrite.step": "a reescrita de {count, plural, one {# tipo de estrada} other {# tipos de estrada}}",
+  "roadbuilder.rewrite.status": "Construtor de estradas: {rewritten, plural, one {# tipo de estrada reescrito} other {# tipos de estrada reescritos}}, {roads, plural, one {# estrada atualizada} other {# estradas atualizadas}}; {unchanged} sem alterações{hasFailed, select, yes {; falharam: {failed}} other {}}. Ctrl+Z repõe tudo.",
+  "roadbuilder.rewrite.none": "Construtor de estradas: este projeto não tem tipos de estrada criados com o MapWorks para reescrever.",
+  "roadbuilder.rewrite.failed": "Construtor de estradas: não é possível ler os tipos de estrada deste projeto: {reason}"
 }

@@ -161,14 +161,50 @@ namespace OmsiMapEditor.Tests
             session.RefitTerrainAtJunctions(summary, places, session.JunctionTerrainPlaces(summary));
 
             var terrain = Terrain(session, "tile_1_0.map.terrain");
-            // At 310, 145, a metre beside the east road at 2 m and 5 m from the junction: the slope of the column.
-            Assert.Greater(terrain[2, 29], 5.0);
+            // At 310, 140, six metres beside the east road at 2 m and 5 m from the junction: the slope of the column. A metre beside the road the
+            // grid cell reaches under it, so the terrain there stays 15 cm below the road's surface, its kerbs 0.15 m over the spline (ADR 107).
+            // The road's surface lies 0.15 m over the spline, so the point lies at the spline's height: the cap, 0.15 m below the surface.
+            Assert.Greater(terrain[2, 28], 5.0);
+            Assert.LessOrEqual(terrain[2, 29], RoadHeightAt(summary, 310, 150) + 0.15 - 0.15 + 1e-4);
             // With the roads following, the terrain there lies within a metre of the road.
             var lifted = JunctionWithTwoRoadsIn("Following", out var followingSummary, out var followingJunction);
             var followingPlaces = lifted.JunctionTerrainPlaces(followingSummary);
             lifted.UpdateObjectsFollowingRoads(followingSummary, new[] { Lift(followingSummary.Tiles[0], followingJunction, 30) });
             lifted.RefitTerrainAtJunctions(followingSummary, followingPlaces, lifted.JunctionTerrainPlaces(followingSummary));
-            Assert.AreEqual(RoadHeightAt(followingSummary, 310, 150), Terrain(lifted, "tile_1_0.map.terrain")[2, 29], 1.0);
+            // On the steep ramp up to the junction it stays below the lowest surface of the cells around it, which span 5 m of the ramp (ADR 107).
+            var beside = Terrain(lifted, "tile_1_0.map.terrain")[2, 29];
+            Assert.AreEqual(LowestSurfaceInCellsAround(followingSummary, 310, 145, 5.0) - 0.15, beside, 0.05);
+        }
+
+        /// <summary>
+        /// The rule of the cap (ADR 107) worked out on its own: the lowest road surface, the spline's height plus the profile's 0.15 m, among the places
+        /// the fitting samples (every quarter metre across the 8 m, every half metre along) that lie inside one of the four grid cells around a grid
+        /// point; a place on a grid line through the point's cells but not through the point belongs to the cells beyond.
+        /// </summary>
+        private static double LowestSurfaceInCellsAround(OmsiMapSummary summary, double pointX, double pointY, double step)
+        {
+            var lowest = double.MaxValue;
+            foreach (var tile in summary.Tiles)
+                foreach (var spline in tile.Splines)
+                {
+                    var count = Math.Max(2, (int)Math.Ceiling(spline.LengthMeters * 2.0));
+                    for (var index = 0; index <= count; index++)
+                    {
+                        var along = spline.LengthMeters * index / count;
+                        OmsiMapGeometry.GetLocalFrameAt(spline, along, out var local, out var heading);
+                        for (var across = -4.0; across <= 4.0 + 1e-9; across += 0.25)
+                        {
+                            var x = tile.X * summary.TileSizeMeters + local.X + Math.Cos(heading) * across;
+                            var y = tile.Y * summary.TileSizeMeters + local.Y - Math.Sin(heading) * across;
+                            var dx = Math.Abs(x - pointX);
+                            var dy = Math.Abs(y - pointY);
+                            if (dx > step - 1e-5 || dy > step - 1e-5)
+                                continue;
+                            lowest = Math.Min(lowest, spline.SurfaceHeightAt(along, across, 4.0) + 0.15);
+                        }
+                    }
+                }
+            return lowest;
         }
 
         [TestCase(3.0, 0.0)]

@@ -252,5 +252,15 @@
   "roadbuilder.window.note.width": "{kind} {lane} je široký {fitted, number, 0.00} m místo {original, number, 0.00} m, jak to jeho druh dovoluje.",
   "roadbuilder.window.note.lanes": "Přebírá se jen prvních {limit} pruhů.",
   "roadbuilder.window.note.tracks": "Koleje mimo vozovku se vynechávají.",
-  "roadbuilder.status.edit_foreign": "Stavitel silnic: {name} není ve složce tohoto projektu; uložte jej jako nový typ."
+  "roadbuilder.status.edit_foreign": "Stavitel silnic: {name} není ve složce tohoto projektu; uložte jej jako nový typ.",
+  "roadbuilder.rewrite.menu": "Přepsat typy silnic...",
+  "roadbuilder.rewrite.button": "Přepsat typy silnic",
+  "roadbuilder.rewrite.tooltip": "Přepíše každý typ silnice, který tento projekt vytvořil v MapWorks, znovu z jeho vlastního popisu současným zapisovačem a aktualizuje silnice, které jej používají. Jeden krok zpět. Typy, které by se nezměnily, zůstanou beze změny.",
+  "roadbuilder.rewrite.title": "Přepsat typy silnic",
+  "roadbuilder.rewrite.text": "Tím se znovu zapíše {types, plural, one {# typ silnice} few {# typy silnic} many {# typu silnic} other {# typů silnic}} tohoto projektu z jejich popisů současným zapisovačem. {roads, plural, =0 {Žádná silnice této mapy je nepoužívá.} one {# silnice této mapy je používá a aktualizuje se.} few {# silnice této mapy je používají a aktualizují se.} many {# silnice této mapy je používá a aktualizuje se.} other {# silnic této mapy je používá a aktualizuje se.}} Křižovatky postavené s nimi se postaví znovu; typy, které by se nezměnily, zůstanou beze změny. Ctrl+Z vrátí vše jedním krokem.",
+  "roadbuilder.rewrite.ok": "Přepsat",
+  "roadbuilder.rewrite.step": "přepsání {count, plural, one {# typu silnice} few {# typů silnic} many {# typu silnic} other {# typů silnic}}",
+  "roadbuilder.rewrite.status": "Stavitel silnic: přepsáno {rewritten, plural, one {# typ silnice} few {# typy silnic} many {# typu silnic} other {# typů silnic}}, aktualizováno {roads, plural, one {# silnice} few {# silnice} many {# silnice} other {# silnic}}; beze změny {unchanged}{hasFailed, select, yes {; selhalo: {failed}} other {}}. Ctrl+Z vrátí vše.",
+  "roadbuilder.rewrite.none": "Stavitel silnic: tento projekt nemá žádné typy silnic vytvořené v MapWorks k přepsání.",
+  "roadbuilder.rewrite.failed": "Stavitel silnic: typy silnic tohoto projektu nelze přečíst: {reason}"
 }

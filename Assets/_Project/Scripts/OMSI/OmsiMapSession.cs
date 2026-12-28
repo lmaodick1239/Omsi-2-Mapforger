@@ -49,6 +49,34 @@ namespace OmsiMapEditor.OMSI
             public string RelativePath;
             public byte[] Before;
             public byte[] After;
+
+            /// <summary>
+            /// The text of every tile file (<c>.map</c>, chrono change lists included) among the states, before and after. The bytes are
+            /// taken now; they are decoded only while the result is read, so that can happen on another thread.
+            /// </summary>
+            internal static IEnumerable<string> MapTexts(IEnumerable<FileState> files)
+            {
+                var states = new List<byte[]>();
+                foreach (var file in files)
+                {
+                    if (file.RelativePath == null || !file.RelativePath.EndsWith(".map", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (file.Before != null)
+                        states.Add(file.Before);
+                    if (file.After != null)
+                        states.Add(file.After);
+                }
+                return DecodeLater(states);
+            }
+
+            /// <summary>
+            /// The texts of <paramref name="states"/>, decoded while read. <see cref="OmsiStateTexts.NamingMadeObjects"/> reads each array
+            /// once and leaves out those that cannot name a made object.
+            /// </summary>
+            internal static IEnumerable<string> DecodeLater(List<byte[]> states)
+            {
+                return new OmsiStateTexts(states);
+            }
         }
 
         internal OmsiObjectChange(OmsiObjectChangeKind kind, OmsiTileSummary tile, OmsiObjectRecord record, int listIndex)
@@ -155,6 +183,14 @@ namespace OmsiMapEditor.OMSI
         /// <summary>How many attached objects a deletion took off with the object.</summary>
         public int RemovedAttachedObjectCount => RemovedAttachedObjects.Count;
 
+        /// <summary>
+        /// Tile-local east, north, height, heading, pitch and bank before and after a replacement that also moved the object, such as a road
+        /// piece whose mouth moved along it (ADR 106, G2); null for other changes and for replacements that keep the object's place.
+        /// </summary>
+        internal double[] PoseBefore { get; set; }
+
+        internal double[] PoseAfter { get; set; }
+
         /// <summary>The object file before and after a replacement; null for other changes.</summary>
         public string AssetBefore { get; internal set; }
 
@@ -169,6 +205,46 @@ namespace OmsiMapEditor.OMSI
 
         /// <summary>True when the change also writes timetable files, as deleting an unused bus stop does with its entries (ADR 096, addendum).</summary>
         public bool ChangesTimetable => Files.Exists(file => file.RelativePath != null && file.RelativePath.StartsWith("TTData\\", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>The text of every tile file the change wrote, before and after, such as to see what undoing or redoing it brings back.</summary>
+        public IEnumerable<string> TileTexts()
+        {
+            return FileState.MapTexts(Files);
+        }
+
+        /// <summary>
+        /// The object files of every record the change holds, on either side: the object, its file before and after, the object a copy
+        /// replaced, attached objects moved, taken off or added, and the element of a new type or new labels.
+        /// </summary>
+        public List<string> AssetPaths()
+        {
+            var paths = new List<string>();
+            void Add(string path)
+            {
+                if (!string.IsNullOrEmpty(path))
+                    paths.Add(path);
+            }
+            void AddElement(object element)
+            {
+                if (element is OmsiObjectRecord item)
+                    Add(item.AssetPath);
+                else if (element is OmsiAttachedObjectRecord attached)
+                    Add(attached.AssetPath);
+            }
+            Add(Record?.AssetPath);
+            Add(AssetBefore);
+            Add(AssetAfter);
+            Add(ReplacedRecord?.AssetPath);
+            foreach (var attached in MovedAttachedObjects)
+                Add(attached.AssetPath);
+            foreach (var attached in RemovedAttachedObjects)
+                Add(attached.AssetPath);
+            foreach (var attached in AddedAttachedObjects)
+                Add(attached.AssetPath);
+            AddElement(ElementBefore);
+            AddElement(ElementAfter);
+            return paths;
+        }
     }
 
     /// <summary>A place and orientation to give an object of a tile summary, for <see cref="OmsiMapSession.UpdateObjects"/>.</summary>
@@ -973,7 +1049,14 @@ namespace OmsiMapEditor.OMSI
             else if (change.Kind == OmsiObjectChangeKind.Deletion)
                 AddToSummary(summary, change);
             else if (change.Kind == OmsiObjectChangeKind.Replacement)
+            {
                 change.Record.AssetPath = change.AssetBefore;
+                // A road piece made again also renumbers the rules of its paths (ADR 106, M1 step 7), and moves when its mouth moved (G2).
+                if (change.RulesBefore != null)
+                    SetRules(change.Record, change.RulesBefore);
+                if (change.PoseBefore != null)
+                    SetPose(change.Record, change.PoseBefore);
+            }
             else if (change.Kind == OmsiObjectChangeKind.Rules)
             {
                 // In a chrono variant the base map's record stays and a copy with the other rules takes its place.
@@ -1004,7 +1087,13 @@ namespace OmsiMapEditor.OMSI
             else if (change.Kind == OmsiObjectChangeKind.Deletion)
                 RemoveFromSummary(summary, change);
             else if (change.Kind == OmsiObjectChangeKind.Replacement)
+            {
                 change.Record.AssetPath = change.AssetAfter;
+                if (change.RulesAfter != null)
+                    SetRules(change.Record, change.RulesAfter);
+                if (change.PoseAfter != null)
+                    SetPose(change.Record, change.PoseAfter);
+            }
             else if (change.Kind == OmsiObjectChangeKind.Rules)
             {
                 if (change.ElementAfter != null)
@@ -1018,6 +1107,17 @@ namespace OmsiMapEditor.OMSI
                 ApplyElementChange(change, true);
             else
                 MoveInSummary(change, true);
+        }
+
+        /// <summary>Gives a record a place and orientation: tile-local east, north, height, heading, pitch and bank.</summary>
+        private static void SetPose(OmsiObjectRecord record, double[] pose)
+        {
+            record.LocalX = pose[0];
+            record.LocalY = pose[1];
+            record.Height = pose[2];
+            record.HeadingDegrees = pose[3];
+            record.PitchDegrees = pose[4];
+            record.BankDegrees = pose[5];
         }
 
         private static void AddFile(OmsiObjectChange change, string relativePath, byte[] before, byte[] after)

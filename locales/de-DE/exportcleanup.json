@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "Alte Objektversionen löschen?",
+  "export.cleanup.text": "Ordner alter Versionen erzeugter Objekte unter {folder}: {count} ({size} insgesamt, bis zu {freed} werden auf dem Datenträger frei). Keine Datei dieses Projekts, keine Karte der Installation, kein Export und nicht der Rückgängig-Verlauf nennt sie. Löschen lässt sich nicht rückgängig machen. Projekte desselben Namens an anderen Orten werden nicht angesehen.",
+  "export.cleanup.more": "... und {count} weitere",
+  "export.cleanup.keep": "Behalten",
+  "export.cleanup.delete": "Löschen",
+  "export.cleanup.status.deleted": "Alte Objektordner gelöscht: {count}, bis zu {freed} frei{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "Alte Objektversionen konnten nicht gesucht werden: {reason}"
+}

@@ -46,6 +46,12 @@ namespace OmsiMapEditor.OMSI
         /// <summary>Optional elevation in world metres for each point in <see cref="Points"/>, or null to sample terrain.</summary>
         public double[] SampleHeights { get; internal set; }
 
+        /// <summary>Absolute height at the first point: a spline's road surface there plus the lane's profile height, an object's height plus the path's.</summary>
+        public double StartHeight { get; internal set; }
+
+        /// <summary>Absolute height at the last point.</summary>
+        public double EndHeight { get; internal set; }
+
         /// <summary>The rules of its element for this path, in the order of the tile.</summary>
         public List<OmsiPathRule> Rules { get; } = new List<OmsiPathRule>();
 
@@ -69,12 +75,34 @@ namespace OmsiMapEditor.OMSI
     /// <summary>
     /// The AI paths of a map, as openOMSI builds its lanes: every [path] of a spline's profile beside the spline, every
     /// [path] of an object turned with it, and the rules after each element. Paths join where one ends within
-    /// <see cref="LinkMeters"/> of where another of its kind starts, heading the same way within <see cref="LinkDegrees"/>.
+    /// <see cref="LinkMeters"/> of where another of its kind starts, heading the same way within <see cref="LinkDegrees"/> and less than
+    /// <see cref="LinkHeightMeters"/> above or below it (openOMSI Network::can_link).
     /// </summary>
     public static class OmsiMapPaths
     {
         public const double LinkMeters = 1.5;
         public const double LinkDegrees = 40.0;
+
+        /// <summary>Ends this far apart in height or more do not join, such as a road on a bridge and one below (openOMSI Network::can_link).</summary>
+        public const double LinkHeightMeters = 3.0;
+
+        /// <summary>
+        /// Pedestrian path ends this far apart in height or more meet at no common junction: openOMSI's pavement network takes an end into a
+        /// junction less than 1.2 m away in plan and less than 2.5 m above or below (people/pednet.rs, PedNet::node_of).
+        /// </summary>
+        public const double PedestrianLinkHeightMeters = 2.5;
+
+        /// <summary>True when two vehicle or rail ends lie close enough in height to join.</summary>
+        public static bool HeightsJoin(double first, double second)
+        {
+            return Math.Abs(first - second) < LinkHeightMeters;
+        }
+
+        /// <summary>True when two ends of paths of <paramref name="kind"/> lie close enough in height to join (pedestrian paths: 2.5 m).</summary>
+        public static bool HeightsJoin(int kind, double first, double second)
+        {
+            return Math.Abs(first - second) < (kind == 1 ? PedestrianLinkHeightMeters : LinkHeightMeters);
+        }
 
         /// <summary>The paths of a tile's splines and objects; elements whose file the installation lacks have none.</summary>
         /// <param name="sceneryObjects">The .sco of an asset path, or null when there is none.</param>
@@ -99,12 +127,15 @@ namespace OmsiMapEditor.OMSI
                         continue;
                     // A mirrored spline's lanes lie on the other side and run the other way, as its carriageway does.
                     var direction = spline.IsMirrored && lane.Direction != 2 ? 1 - lane.Direction : lane.Direction;
+                    var offset = lane.X * (spline.IsMirrored ? -1.0 : 1.0);
+                    var halfCant = profile.HalfCantWidth ?? OmsiSplineRecord.DefaultHalfCantWidth;
                     var path = new OmsiMapPath
                     {
                         TileX = tile.X, TileY = tile.Y, ElementId = spline.Id, OnSpline = true, PathIndex = index, Kind = lane.Kind, Direction = direction,
-                        Width = lane.Width, LengthMeters = spline.LengthMeters,
-                        Points = SplineLane(tile, spline, lane.X * (spline.IsMirrored ? -1.0 : 1.0), summary.TileSizeMeters),
-                        SampleHeights = SplineLaneHeights(spline, lane.Height)
+                        Width = lane.Width, LengthMeters = spline.LengthMeters, Points = SplineLane(tile, spline, offset, summary.TileSizeMeters),
+                        SampleHeights = SplineLaneHeights(spline, lane.Height),
+                        StartHeight = spline.SurfaceHeightAt(0.0, offset, halfCant) + lane.Height,
+                        EndHeight = spline.SurfaceHeightAt(spline.LengthMeters, offset, halfCant) + lane.Height
                     };
                     path.Rules.AddRange(spline.Rules.FindAll(rule => rule.PathIndex == index));
                     paths.Add(path);
@@ -124,7 +155,9 @@ namespace OmsiMapEditor.OMSI
                     {
                         TileX = tile.X, TileY = tile.Y, ElementId = record.Id, PathIndex = index, Kind = objectPath.Kind, Direction = objectPath.Direction,
                         Blinker = objectPath.Blinker, Width = objectPath.WidthMeters, LengthMeters = objectPath.LengthMeters, Points = ObjectLane(tile, record, objectPath, summary.TileSizeMeters),
-                        OnSwitch = sceneryObject.IsSwitch, SwitchPosition = objectPath.SwitchPosition
+                        OnSwitch = sceneryObject.IsSwitch, SwitchPosition = objectPath.SwitchPosition,
+                        // An object with paths stands at its absolute height (openOMSI SceneryObject::absolute_height); only its heading turns the paths.
+                        StartHeight = record.Height + objectPath.Height, EndHeight = record.Height + objectPath.EndHeight
                     };
                     path.Rules.AddRange(record.Rules.FindAll(rule => rule.PathIndex == index));
                     paths.Add(path);
@@ -254,6 +287,7 @@ namespace OmsiMapEditor.OMSI
             public double X;
             public double Y;
             public double Heading;
+            public double Height;
         }
 
         private static IEnumerable<bool> Ways(int direction)
@@ -267,21 +301,22 @@ namespace OmsiMapEditor.OMSI
         private static End Entry(OmsiMapPath path, int index, bool forward)
         {
             var points = path.Points;
-            return forward ? At(path, index, points[0], points[1]) : At(path, index, points[points.Length - 1], points[points.Length - 2]);
+            return forward ? At(path, index, points[0], points[1], path.StartHeight) : At(path, index, points[points.Length - 1], points[points.Length - 2], path.EndHeight);
         }
 
         private static End Exit(OmsiMapPath path, int index, bool forward)
         {
             var points = path.Points;
-            return forward ? At(path, index, points[points.Length - 1], points[points.Length - 2], true) : At(path, index, points[0], points[1], true);
+            return forward ? At(path, index, points[points.Length - 1], points[points.Length - 2], path.EndHeight, true)
+                : At(path, index, points[0], points[1], path.StartHeight, true);
         }
 
         /// <summary>The end at <paramref name="point"/>, heading away from <paramref name="next"/>, or towards it when <paramref name="leaving"/> is false.</summary>
-        private static End At(OmsiMapPath path, int index, OmsiMapPoint point, OmsiMapPoint next, bool leaving = false)
+        private static End At(OmsiMapPath path, int index, OmsiMapPoint point, OmsiMapPoint next, double height, bool leaving = false)
         {
             var dx = leaving ? point.X - next.X : next.X - point.X;
             var dy = leaving ? point.Y - next.Y : next.Y - point.Y;
-            return new End { Path = index, Kind = path.Kind, X = point.X, Y = point.Y, Heading = Math.Atan2(dx, dy) * 180.0 / Math.PI };
+            return new End { Path = index, Kind = path.Kind, X = point.X, Y = point.Y, Heading = Math.Atan2(dx, dy) * 180.0 / Math.PI, Height = height };
         }
 
         private static long Cell(double x, double y)
@@ -297,7 +332,10 @@ namespace OmsiMapEditor.OMSI
             list.Add(end);
         }
 
-        /// <summary>True when another path's end of the same kind lies within reach and heads the same way (pedestrian paths: within reach).</summary>
+        /// <summary>
+        /// True when another path's end of the same kind lies within reach, less than <see cref="LinkHeightMeters"/> above or below, and heads the
+        /// same way (pedestrian paths: within reach and less than <see cref="PedestrianLinkHeightMeters"/>, whatever their heading).
+        /// </summary>
         private static bool Joined(Dictionary<long, List<End>> grid, End end)
         {
             var cellX = (long)Math.Floor(end.X / LinkMeters);
@@ -315,7 +353,7 @@ namespace OmsiMapEditor.OMSI
                         var turn = Math.Abs(OmsiRoadPlanner.Normalize(other.Heading - end.Heading));
                         // openOMSI joins the ends of pedestrian paths by place alone, whatever their heading, as pavement corners and
                         // crossings meet at an angle (people/pednet.rs); vehicles and trains need to go on the same way.
-                        if (distance <= LinkMeters && (end.Kind == 1 || turn < LinkDegrees))
+                        if (distance <= LinkMeters && HeightsJoin(end.Kind, other.Height, end.Height) && (end.Kind == 1 || turn < LinkDegrees))
                             return true;
                     }
                 }

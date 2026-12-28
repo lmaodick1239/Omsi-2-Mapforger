@@ -270,5 +270,15 @@
   "@roadbuilder.window.note.width": "{kind} is the name of the lane kind, {lane} its number from the left; {fitted} and {original} are widths in metres",
   "roadbuilder.window.note.lanes": "Only the first {limit} lanes are taken.",
   "roadbuilder.window.note.tracks": "Tracks outside the carriageway are left out.",
-  "roadbuilder.status.edit_foreign": "Road builder: {name} is not in this project's folder; save it as a new type."
+  "roadbuilder.status.edit_foreign": "Road builder: {name} is not in this project's folder; save it as a new type.",
+  "roadbuilder.rewrite.menu": "Rewrite road types...",
+  "roadbuilder.rewrite.button": "Rewrite road types",
+  "roadbuilder.rewrite.tooltip": "Writes every road type this project made with MapWorks anew from its own description with the current writer, and updates the roads that use them. One undo step. Road types that would not change are left alone.",
+  "roadbuilder.rewrite.title": "Rewrite road types",
+  "roadbuilder.rewrite.text": "This writes {types, plural, one {# road type} other {# road types}} of this project anew from their own descriptions with the current writer. {roads, plural, =0 {No road of this map uses them.} one {# road of this map uses them and follows.} other {# roads of this map use them and follow.}} Junctions made with them are made again; road types that would not change are left alone. Ctrl+Z undoes it all in one step.",
+  "roadbuilder.rewrite.ok": "Rewrite",
+  "roadbuilder.rewrite.step": "the rewrite of {count, plural, one {# road type} other {# road types}}",
+  "roadbuilder.rewrite.status": "Road builder: rewrote {rewritten, plural, one {# road type} other {# road types}}, {roads, plural, one {# road} other {# roads}} updated; {unchanged} unchanged{hasFailed, select, yes {; failed: {failed}} other {}}. Ctrl+Z brings it all back.",
+  "roadbuilder.rewrite.none": "Road builder: this project has no road types made with MapWorks to rewrite.",
+  "roadbuilder.rewrite.failed": "Road builder: the road types of this project cannot be read: {reason}"
 }

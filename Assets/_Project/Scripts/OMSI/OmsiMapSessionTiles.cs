@@ -28,15 +28,7 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The text of every tile file the change wrote, before and after, such as to see what undoing it brings back.</summary>
         public IEnumerable<string> TileTexts()
         {
-            foreach (var file in Files)
-            {
-                if (!file.RelativePath.EndsWith(".map", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (file.Before != null)
-                    yield return OmsiTextFile.Decode(file.Before);
-                if (file.After != null)
-                    yield return OmsiTextFile.Decode(file.After);
-            }
+            return OmsiObjectChange.FileState.MapTexts(Files);
         }
     }
 
@@ -99,15 +91,7 @@ namespace OmsiMapEditor.OMSI
         /// <summary>The text of the tile file before and after, such as to see what undoing the revert brings back.</summary>
         public IEnumerable<string> TileTexts()
         {
-            foreach (var file in Files)
-            {
-                if (!file.RelativePath.EndsWith(".map", StringComparison.OrdinalIgnoreCase))
-                    continue;
-                if (file.Before != null)
-                    yield return OmsiTextFile.Decode(file.Before);
-                if (file.After != null)
-                    yield return OmsiTextFile.Decode(file.After);
-            }
+            return OmsiObjectChange.FileState.MapTexts(Files);
         }
     }
 
@@ -378,7 +362,7 @@ namespace OmsiMapEditor.OMSI
         }
 
         /// <summary>True when the exception is an <see cref="OmsiRollBackFailedException"/> or holds one among its inner exceptions.</summary>
-        private static bool HoldsRollBackFailure(Exception exception)
+        public static bool HoldsRollBackFailure(Exception exception)
         {
             if (exception == null)
                 return false;

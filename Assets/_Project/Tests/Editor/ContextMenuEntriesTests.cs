@@ -170,6 +170,40 @@ namespace OmsiMapEditor.Tests
         }
 
         [Test]
+        public void ARoadPieceOpensItsMarkingsAndKeepsItsLanesAndLightsGreyed()
+        {
+            var state = Editable();
+            state.IsRoadPiece = true;
+            state.HasPriorityArms = true;
+
+            Assert.That(Describe(ContextMenuKind.Object, state),
+                Is.EqualTo("properties change_type labels --- markings traffic_rules lanes~ traffic_lights~ --- copy duplicate level --- delete!"));
+            var markings = ContextMenuEntries.For(ContextMenuKind.Object, state).Single(entry => entry.Action == ContextMenuAction.OpenMarkings);
+            Assert.That(markings.DisabledReasonKey, Is.Null);
+        }
+
+        [Test]
+        public void ARoadPieceOnAMapThatCannotBeChangedGreysItsMarkingsWithTheReason()
+        {
+            var state = Editable();
+            state.IsRoadPiece = true;
+            state.HasPriorityArms = true;
+            state.CanEdit = false;
+
+            var markings = ContextMenuEntries.For(ContextMenuKind.Object, state).Single(entry => entry.Action == ContextMenuAction.OpenMarkings);
+            Assert.That(markings.DisabledReasonKey, Is.EqualTo(ContextMenuEntries.ReasonReadOnlyMap));
+        }
+
+        [Test]
+        public void ARoadPieceOffersItsMarkingsWhateverItsArmsSay()
+        {
+            var state = Editable();
+            state.IsRoadPiece = true;
+
+            Assert.That(ContextMenuEntries.For(ContextMenuKind.Object, state).Any(entry => entry.Action == ContextMenuAction.OpenMarkings), Is.True);
+        }
+
+        [Test]
         public void TheToolsStandAfterThePathsEntry()
         {
             var state = MadeJunction();

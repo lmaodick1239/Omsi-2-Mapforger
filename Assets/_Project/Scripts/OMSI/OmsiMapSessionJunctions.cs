@@ -87,17 +87,9 @@ namespace OmsiMapEditor.OMSI
                 steps.Add(ReplaceObject(summary, rebuild.Tile, rebuild.Junction, assetPath));
                 foreach (var lead in turn.Leads)
                 {
-                    // Each change reads the splines again, so the road is found anew by the spline that was on the point.
-                    var spline = Find(summary, lead.SplineId, out var tile);
-                    if (spline == null)
-                        throw new InvalidOperationException("Spline " + lead.SplineId + " was not found to lead it to the junction.");
-                    var from = lead.AtEnd ? spline.LengthMeters : 0.0;
-                    var cut = lead.AtEnd ? from - lead.CutMeters : from + lead.CutMeters;
-                    var chain = OmsiSplineChain.Around(summary, tile, spline, OmsiJunctionRebuild.LeadReachMeters);
-                    var blockers = CutOut(summary, chain, Math.Min(from, cut), Math.Max(from, cut), steps);
+                    var blockers = LeadRoad(summary, lead, steps, out _);
                     if (blockers != null)
                         return Fail(summary, steps, blockers);
-                    steps.Add(LeadToPort(summary, lead.Cut, lead.Port, lead.ProfilePath, lead.AlignsTerrain));
                 }
                 return new OmsiJunctionInsertionResult(steps, rebuild.Junction, new OmsiReference[0]);
             }
@@ -114,19 +106,13 @@ namespace OmsiMapEditor.OMSI
         /// deletes every piece between, adding the changes to <paramref name="steps"/>. Nothing changes while objects ride
         /// on the part or timetables or chrono changes name it; those references are returned, otherwise null.
         /// </summary>
-        private IReadOnlyList<OmsiReference> CutOut(OmsiMapSummary summary, OmsiSplineChain chain, double from, double to, List<object> steps)
+        /// <param name="rowsMoved">True when the caller already took the rows off the part (road pieces, M1.8b): rows left on the road do not block.</param>
+        private IReadOnlyList<OmsiReference> CutOut(OmsiMapSummary summary, OmsiSplineChain chain, double from, double to, List<object> steps, bool rowsMoved = false)
         {
             var affected = chain.Segments.FindAll(segment => segment.End > from && segment.Start < to);
-            var references = GetReferenceIndex();
-            var blockers = new List<OmsiReference>();
-            foreach (var segment in affected)
-            {
-                foreach (var reference in references.To(segment.Spline.Id))
-                    if (reference.Kind != SplineNeighbourReference)
-                        blockers.Add(reference);
-                if (segment.Spline.AlignsTerrain && !ShapesTerrain(segment.Spline))
-                    throw new InvalidOperationException("Roads of the original map with terrain alignment cannot be cut yet: their terrain would change.");
-            }
+            var blockers = CutBlockers(affected, rowsMoved, out var problem);
+            if (problem != null)
+                throw new InvalidOperationException(problem);
             if (blockers.Count > 0)
                 return blockers;
 
@@ -143,12 +129,11 @@ namespace OmsiMapEditor.OMSI
                 if (local <= OmsiRoadPlanner.MinimumLength || local >= segment.Spline.LengthMeters - OmsiRoadPlanner.MinimumLength)
                     continue;
                 var current = Find(summary, segment.Spline.Id, out var tile);
-                var split = SplitSpline(summary, tile, current, local, references ?? (references = GetReferenceIndex()));
+                var split = SplitSpline(summary, tile, current, local, null, rowsMoved);
                 if (!split.Succeeded)
                     return split.Blockers;
                 steps.Add(split.Change);
                 candidates.Add(split.Change.SplineIds[1]);
-                references = null;
             }
 
             // Every piece whose middle lies between the cuts goes.
@@ -162,11 +147,61 @@ namespace OmsiMapEditor.OMSI
                 var along = chain.Project(world.X, world.Y);
                 if (along <= from || along >= to)
                     continue;
-                var deleted = DeleteSpline(summary, tile, current, references ?? (references = GetReferenceIndex()));
+                var deleted = DeleteSpline(summary, tile, current, null, rowsMoved);
                 if (!deleted.Succeeded)
                     return deleted.Blockers;
                 steps.Add(deleted.Change);
             }
+            return null;
+        }
+
+        /// <summary>
+        /// What stops cutting the splines of <paramref name="affected"/>: references to them besides their neighbours (and the rows along them
+        /// when <paramref name="rowsMoved"/>); <paramref name="problem"/> names a road of the original map with terrain alignment, which is not cut.
+        /// </summary>
+        private List<OmsiReference> CutBlockers(List<OmsiSplineChain.Segment> affected, bool rowsMoved, out string problem)
+        {
+            problem = null;
+            var references = GetReferenceIndex();
+            var blockers = new List<OmsiReference>();
+            foreach (var segment in affected)
+            {
+                foreach (var reference in references.To(segment.Spline.Id))
+                    if (reference.Kind != SplineNeighbourReference && !(rowsMoved && IsRowReference(reference.Kind)))
+                        blockers.Add(reference);
+                if (segment.Spline.AlignsTerrain && !ShapesTerrain(segment.Spline))
+                    problem = "Roads of the original map with terrain alignment cannot be cut yet: their terrain would change.";
+            }
+            return blockers;
+        }
+
+        /// <summary>Where a road is cut to lead it to a moved connection point: the chain along it and the part to cut, in its distances.</summary>
+        private OmsiSplineChain LeadCut(OmsiMapSummary summary, OmsiJunctionRoadLead lead, out double from, out double to)
+        {
+            // Each change reads the splines again, so the road is found anew by the spline that was on the point.
+            var spline = Find(summary, lead.SplineId, out var tile);
+            if (spline == null)
+                throw new InvalidOperationException("Spline " + lead.SplineId + " was not found to lead it to the junction.");
+            var start = lead.AtEnd ? spline.LengthMeters : 0.0;
+            var cut = lead.AtEnd ? start - lead.CutMeters : start + lead.CutMeters;
+            from = Math.Min(start, cut);
+            to = Math.Max(start, cut);
+            return OmsiSplineChain.Around(summary, tile, spline, OmsiJunctionRebuild.LeadReachMeters);
+        }
+
+        /// <summary>
+        /// Leads the road on a moved connection point to it as planned: cuts it beyond the new point, the part before the cut goes, and a short
+        /// piece (<paramref name="piece"/>) closes the gap. The references that stop the cut come back, otherwise null.
+        /// </summary>
+        private IReadOnlyList<OmsiReference> LeadRoad(OmsiMapSummary summary, OmsiJunctionRoadLead lead, List<object> steps, out OmsiSplineChange piece)
+        {
+            piece = null;
+            var chain = LeadCut(summary, lead, out var from, out var to);
+            var blockers = CutOut(summary, chain, from, to, steps);
+            if (blockers != null)
+                return blockers;
+            piece = LeadToPort(summary, lead.Cut, lead.Port, lead.ProfilePath, lead.AlignsTerrain);
+            steps.Add(piece);
             return null;
         }
 

@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "Smazat staré verze objektů?",
+  "export.cleanup.text": "Složky se starými verzemi vytvořených objektů pod {folder}: {count} ({size} celkem, na disku se uvolní až {freed}). Nepoužívá je žádný soubor tohoto projektu, žádná mapa instalace, žádný export ani historie zpět. Smazání nelze vrátit zpět. Projekty se stejným názvem jinde se nekontrolují.",
+  "export.cleanup.more": "... a dalších {count}",
+  "export.cleanup.keep": "Ponechat",
+  "export.cleanup.delete": "Smazat",
+  "export.cleanup.status.deleted": "Smazané staré složky objektů: {count}, uvolněno až {freed}{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "Staré verze objektů nelze vyhledat: {reason}"
+}

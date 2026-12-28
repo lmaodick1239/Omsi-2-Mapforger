@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "Supprimer les anciennes versions d'objets ?",
+  "export.cleanup.text": "Dossiers d'anciennes versions d'objets créés sous {folder} : {count} ({size} au total, jusqu'à {freed} libérés sur le disque). Aucun fichier de ce projet, aucune carte de l'installation, aucun export ni l'historique d'annulation ne les cite. La suppression est irréversible. Les projets du même nom ailleurs ne sont pas examinés.",
+  "export.cleanup.more": "... et {count} de plus",
+  "export.cleanup.keep": "Conserver",
+  "export.cleanup.delete": "Supprimer",
+  "export.cleanup.status.deleted": "Anciens dossiers d'objets supprimés : {count}, jusqu'à {freed} libérés{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "Impossible de rechercher les anciennes versions d'objets : {reason}"
+}

@@ -17,6 +17,7 @@ Shader "Mapforge/ObjectSurface"
         [Enum(UnityEngine.Rendering.BlendMode)] _DestinationBlend ("Destination blend", Float) = 0
         _DepthWrite ("Write depth", Float) = 1
         _Blended ("Blended", Float) = 0
+        _SunShading ("Sun shading, 1 shaded and 0 flat like the splines", Float) = 1
         [Enum(UnityEngine.Rendering.CullMode)] _Cull ("Cull", Float) = 2
     }
 
@@ -55,6 +56,7 @@ Shader "Mapforge/ObjectSurface"
                 float _Blended;
                 float _Cull;
                 float _UseAlphaTex;
+                float _SunShading;
             CBUFFER_END
 
             struct Attributes
@@ -100,7 +102,8 @@ Shader "Mapforge/ObjectSurface"
                 float3 sun = normalize(float3(0.35, 0.85, -0.4));
                 // Meshes without normals would give NaN with normalize().
                 float3 normal = input.normalWS / max(length(input.normalWS), 1e-5);
-                half light = 0.55 + 0.45 * abs(dot(normal, sun));
+                // Road pieces made here turn the shading off so that they match the unlit splines they join.
+                half light = lerp(1.0, 0.55 + 0.45 * abs(dot(normal, sun)), _SunShading);
                 half alpha = _Blended > 0.5 ? opacity : 1.0;
                 return half4(texel.rgb * _Color.rgb * light, alpha);
             }

@@ -50,6 +50,8 @@ namespace OmsiMapEditor.UI
             ("satellite-menu-item", "tooltip", "menu.view.satellite.tooltip"),
             ("road-builder-menu-item", "text", "menu.view.road_builder"),
             ("road-builder-menu-item", "tooltip", "roadtool.new_type.tooltip"),
+            ("rewrite-road-types-menu-item", "text", "roadbuilder.rewrite.menu"),
+            ("rewrite-road-types-menu-item", "tooltip", "roadbuilder.rewrite.tooltip"),
             ("check-map-menu-item", "text", "menu.view.check"),
             ("check-map-menu-item", "tooltip", "menu.tools.tooltip"),
             ("profiler-menu-item", "text", "menu.view.profiler"),

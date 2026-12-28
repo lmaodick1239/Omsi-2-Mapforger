@@ -252,5 +252,15 @@
   "roadbuilder.window.note.width": "{kind} {lane} ma szerokość {fitted, number, 0.00} m zamiast {original, number, 0.00} m, na jaką pozwala jego rodzaj.",
   "roadbuilder.window.note.lanes": "Brane jest tylko pierwszych {limit} pasów.",
   "roadbuilder.window.note.tracks": "Tory poza jezdnią są pomijane.",
-  "roadbuilder.status.edit_foreign": "Kreator dróg: {name} nie leży w folderze tego projektu; zapisz go jako nowy typ."
+  "roadbuilder.status.edit_foreign": "Kreator dróg: {name} nie leży w folderze tego projektu; zapisz go jako nowy typ.",
+  "roadbuilder.rewrite.menu": "Zapisz typy dróg od nowa...",
+  "roadbuilder.rewrite.button": "Zapisz typy dróg od nowa",
+  "roadbuilder.rewrite.tooltip": "Zapisuje od nowa każdy typ drogi, który ten projekt utworzył w MapWorks, z jego własnego opisu obecnym zapisem, i aktualizuje drogi, które go używają. Jeden krok cofania. Typy, które by się nie zmieniły, zostają bez zmian.",
+  "roadbuilder.rewrite.title": "Zapisz typy dróg od nowa",
+  "roadbuilder.rewrite.text": "To zapisze od nowa {types, plural, one {# typ drogi} few {# typy dróg} many {# typów dróg} other {# typu drogi}} tego projektu z ich opisów obecnym zapisem. {roads, plural, =0 {Żadna droga tej mapy ich nie używa.} one {# droga tej mapy ich używa i zostanie zaktualizowana.} few {# drogi tej mapy ich używają i zostaną zaktualizowane.} many {# dróg tej mapy ich używa i zostanie zaktualizowanych.} other {# drogi tej mapy ich używa i zostanie zaktualizowane.}} Skrzyżowania zbudowane z nimi zostaną zbudowane ponownie; typy, które by się nie zmieniły, zostają bez zmian. Ctrl+Z cofa wszystko jednym krokiem.",
+  "roadbuilder.rewrite.ok": "Zapisz od nowa",
+  "roadbuilder.rewrite.step": "ponowny zapis {count, plural, one {# typu drogi} few {# typów dróg} many {# typów dróg} other {# typu drogi}}",
+  "roadbuilder.rewrite.status": "Kreator dróg: zapisano od nowa {rewritten, plural, one {# typ drogi} few {# typy dróg} many {# typów dróg} other {# typu drogi}}, zaktualizowano {roads, plural, one {# drogę} few {# drogi} many {# dróg} other {# drogi}}; bez zmian: {unchanged}{hasFailed, select, yes {; niepowodzenia: {failed}} other {}}. Ctrl+Z przywraca wszystko.",
+  "roadbuilder.rewrite.none": "Kreator dróg: ten projekt nie ma typów dróg utworzonych w MapWorks do zapisania od nowa.",
+  "roadbuilder.rewrite.failed": "Kreator dróg: nie można odczytać typów dróg tego projektu: {reason}"
 }

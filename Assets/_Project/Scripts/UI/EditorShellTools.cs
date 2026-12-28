@@ -78,7 +78,7 @@ namespace OmsiMapEditor.UI
             table[(int)EditorTool.Markings] = new ToolEntry
             {
                 Tool = EditorTool.Markings, Begin = BeginMarkingTool, End = EndMarkingTool, Escape = EscapeMarkingTool,
-                PointerMoved = UpdateMarkingPreview, Clicked = ClickMarking,
+                PointerMoved = QueueMarkingPreview, Clicked = ClickMarking,
             };
             table[(int)EditorTool.Priorities] = new ToolEntry
             {

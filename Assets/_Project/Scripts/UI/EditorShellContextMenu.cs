@@ -309,9 +309,11 @@ namespace OmsiMapEditor.UI
                 IsEntryPoint = entryPoint != null,
                 IsBusStop = !EditingVariant && session != null && session.IsBusStop(currentSummary, holdingTile, item),
                 IsMadeJunction = MadeJunction(item.AssetPath) != null,
+                IsRoadPiece = IsRoadPiece(item),
                 HasPriorityArms = scenery != null && OmsiJunctionPriorities.Arms(scenery, item.Rules).Count > 0,
                 // The traffic lights tool takes an object with two arms or more (TargetSignalJunction).
-                HasSignalArms = scenery != null && OmsiJunctionPriorities.Arms(scenery, null).Count >= 2,
+                // (a road piece has no traffic lights yet: they would be lost when it is made again, ADR 106, M1 step 8)
+                HasSignalArms = scenery != null && OmsiJunctionPriorities.Arms(scenery, null).Count >= 2 && !IsRoadPiece(item),
                 IsHeadOfMadeCrossing = headOfMadeCrossing,
             };
             lastObjectMenuStateMilliseconds = stateWatch.Elapsed.TotalMilliseconds;
@@ -756,7 +758,7 @@ namespace OmsiMapEditor.UI
                     return false;
                 var map = OmsiMapGeometry.TileLocalToWorld(expected.Tile.X, expected.Tile.Y, expected.LocalX, expected.LocalY, currentSummary.TileSizeMeters);
                 var height = expected.Spline != null
-                    ? expected.Spline.Height + (expected.Spline.EndHeight - expected.Spline.Height) / 2.0 + 0.1
+                    ? expected.Spline.HeightAt(expected.Spline.LengthMeters / 2.0) + 0.1
                     : (double)mapCanvas.GroundAtWorld(map) +(expected.Object != null ? expected.Object.Height : 0.0);
                 if (!mapCanvas.TryScreenPosition3D(expected.Tile, expected.LocalX, expected.LocalY, height, out screen))
                 {

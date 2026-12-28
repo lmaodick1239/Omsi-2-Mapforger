@@ -241,5 +241,15 @@
   "roadbuilder.window.note.width": "{kind} {lane} ist {fitted, number, 0.00} m breit statt {original, number, 0.00} m, wie es seine Art erlaubt.",
   "roadbuilder.window.note.lanes": "Nur die ersten {limit} Spuren werden übernommen.",
   "roadbuilder.window.note.tracks": "Gleise außerhalb der Fahrbahn werden weggelassen.",
-  "roadbuilder.status.edit_foreign": "Straßenbauer: {name} liegt nicht im Ordner dieses Projekts; als neuen Typ speichern."
+  "roadbuilder.status.edit_foreign": "Straßenbauer: {name} liegt nicht im Ordner dieses Projekts; als neuen Typ speichern.",
+  "roadbuilder.rewrite.menu": "Straßentypen neu schreiben...",
+  "roadbuilder.rewrite.button": "Straßentypen neu schreiben",
+  "roadbuilder.rewrite.tooltip": "Schreibt jeden Straßentyp, den dieses Projekt mit MapWorks gemacht hat, mit dem aktuellen Schreiber neu aus seiner eigenen Beschreibung und zieht die Straßen nach, die ihn nutzen. Ein Rückgängig-Schritt. Straßentypen, die sich nicht ändern würden, bleiben unberührt.",
+  "roadbuilder.rewrite.title": "Straßentypen neu schreiben",
+  "roadbuilder.rewrite.text": "Das schreibt {types, plural, one {# Straßentyp} other {# Straßentypen}} dieses Projekts aus den eigenen Beschreibungen mit dem aktuellen Schreiber neu. {roads, plural, =0 {Keine Straße dieser Karte nutzt sie.} one {# Straße dieser Karte nutzt sie und zieht nach.} other {# Straßen dieser Karte nutzen sie und ziehen nach.}} Kreuzungen, die mit ihnen gebaut wurden, werden neu gebaut; Straßentypen, die sich nicht ändern würden, bleiben unberührt. Strg+Z macht alles in einem Schritt rückgängig.",
+  "roadbuilder.rewrite.ok": "Neu schreiben",
+  "roadbuilder.rewrite.step": "das Neuschreiben von {count, plural, one {# Straßentyp} other {# Straßentypen}}",
+  "roadbuilder.rewrite.status": "Straßenbauer: {rewritten, plural, one {# Straßentyp} other {# Straßentypen}} neu geschrieben, {roads, plural, one {# Straße} other {# Straßen}} nachgezogen; {unchanged} unverändert{hasFailed, select, yes {; fehlgeschlagen: {failed}} other {}}. Strg+Z holt alles zurück.",
+  "roadbuilder.rewrite.none": "Straßenbauer: Dieses Projekt hat keine mit MapWorks gemachten Straßentypen zum Neuschreiben.",
+  "roadbuilder.rewrite.failed": "Straßenbauer: Die Straßentypen dieses Projekts lassen sich nicht lesen: {reason}"
 }

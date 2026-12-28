@@ -243,6 +243,103 @@ Danach acht statt vier Arbeiter, die Umrisse in Ordnerreihenfolge: warm kein Unt
 
 Weiter offen: `ShowMap` blockiert beim Öffnen von Spandau einmal ~425 ms (Ansichten, Projektbrowser, Umriss-Vorbereitung), die Zusammenfassung erzeugt beim Lesen ein Bild von ~460 ms Garbage Collection.
 
+## Markierungen am Straßenstück: Geländeanpassung (14. Dezember 2026)
+
+Gemessen im Player (Release-Build, Mono, Grundorf, Testprojekt im Scratchpad, 60-m-Stück mit Kreuzung #8988, Zweig `feature/junction-builder`, Stand `c4fbfc0` plus Änderungen aus ADR 106). Zeiten in Millisekunden aus dem Player-Log; die Geländeanpassung steht in Klammern.
+
+| Vorgang | Vorher | Nachher |
+|---|---|---|
+| Punkt setzen | 485 (286) | 343 (130) |
+| Punkt ziehen | 398 (262) | 272 (99) |
+| Auto Both | 588 (340) | 393 (130) |
+| Auto Teeth | 539 (317) | 329 (132) |
+
+Ziel aus E8 war unter 300 ms je Vorgang; erreicht bei Punkt setzen und Punkt ziehen, nicht bei den beiden Auto-Vorgängen. Die Ergebnisse sind bitgleich zu vorher (Golden-Vergleich, Terrain-Dateien im Player nach Klickfolge und Neubau, 3D-Screenshots).
+
+Restposten je Vorgang: `OmsiRoadPieceEditing.PlanMarkings` 78 bis 160 ms; `RebuildRoadPiece` 55 bis 208 ms (215-KB-`model.x` und Texturen in den neuen Ordner; `OmsiGeneratedObjectStore.Write` prüft jede Nummer mit `Directory.Exists`; Fahrplanzuordnung). Das `.x`-Parsen braucht unter Mono etwa 35 ms; ein schnellerer Parser wäre bei der Rundung riskant und ist nicht umgesetzt.
+
+Grenzen: ein Rechner, eine Karte, ein Stück. Vorher und nachher mit demselben Testablauf gemessen.
+
+## Abgenutzte Markierungen: Texturerzeugung (14. Dezember 2026)
+
+Gemessen mit .NET (Angabe aus dem Testlauf), nicht im Player. Eine neue Textur (128 × 128 px, je Startwert und Farbe) kostet etwa 14 ms. Die Muster eines Startwerts werden einmal gerechnet und für alle Farben desselben Objekts weiterverwendet. Die letzten 12 fertigen Texturen liegen im Cache (`OmsiMarkingWear.Bitmap`); ein Neubau mit demselben Startwert holt sie ohne Rechnung. Eine Textur ist 49.206 Byte groß; jede Markierungsänderung baut in einen neuen Ordner mit bis zu drei davon (ADR 108).
+
+Offen: Messung im Player-Log bei einer Markierungsänderung am Straßenstück, um den Anteil am Vorgang zu bestimmen.
+
+## Markierungen am Straßenstück: Neubau (15. Dezember 2026)
+
+Gemessen im Player (Release-Build, Mono, Grundorf, Testprojekt im Scratchpad, 60-m-Stück #8981 mit 11-m-Hauptstraße und 8-m-Seitenstraße, Modell 353 KB). Je Lauf drei Vorgänge nacheinander aus demselben Arbeitsstand: Auto (Both), Punkt setzen (`-markingClick`), Punkt ziehen (`-markingDrag`). Vorher = `main` a7fe9df (7 Läufe), nachher = Zweig `feature/marking-edit-speed` (4 Läufe), abwechselnd. Zeiten in Millisekunden aus der Zeile „Marking edit:“ des Player-Logs, Median (Spanne).
+
+| Vorgang | Vorher | Nachher |
+|---|---|---|
+| Auto (erster Vorgang im Lauf) | 564 (455–1609) | 378 (333–441) |
+| Punkt setzen | 353 (310–625) | 200 (149–267) |
+| Punkt ziehen | 435 (370–689) | 224 (207–261) |
+
+Anteile bei Punkt setzen und Punkt ziehen: Neubau des Stücks (`PlanMarkings`) vorher 199–317, nachher 33–62; Sitzung (`RebuildRoadPiece`) vorher 47–278, nachher 77–135 (unverändert, Dateien auf der Platte); Undo-Schritt und Auffrischen vorher 55–101, nachher 53–83, davon Geländeanpassung 43–75; Ziel neu lesen 4–34.
+
+Unter Unitys Mono außerhalb des Players (`MonoBleedingEdge\bin\mono.exe`, gleiches Stück): `PlanMarkings` 266 → 25 ms; .NET 77 → 14 ms. Ursachen und Änderungen:
+
+- Die Mündungsfläche wird bis 2 m Kantenlänge verfeinert. `Refine` suchte die längste Kante bei jeder Teilung über alle Dreiecke (quadratisch, über 80 % der Bauzeit). `OmsiEdgeRefinement` hält je Bereich von Dreiecken die längste Kante in einem Baum und überspringt Bereiche, die die Wahl des alten Durchlaufs nicht ändern können; Wahl, Reihenfolge und Toleranz bleiben gleich.
+- `OmsiXWriter.Number` formatierte jede Zahl neu (benutzerdefiniertes Format, unter Mono langsam). Ein Modell schreibt etwa 33.000 Zahlen, davon 7.400 verschiedene, und ein Neubau fast dieselben. Der Text hängt nur von den Bits des Werts ab und wird je Thread gemerkt, bis 16.384 Werte; dann beginnt ein neues Wörterbuch (nicht `Clear()`, das die Felder des vollen behielte). Ein Straßenstück hat 3.863 bis 12.774 verschiedene Werte (Median 8.314, 83 Stücke der Installation), ein wiederholt bearbeitetes Stück bleibt also im Speicher. Höchstverbrauch je Thread etwa 1,0 MB (gemessen unter Mono: 16.384 Werte 1,00 MB; vorher bei 131.072 Werten 8,6 MB, nach `Clear()` blieben 4,5 MB belegt). Kosten der kleineren Grenze: `PlanMarkings` am Messstück gleich (Median 24,1–24,4 gegen 24,3–24,5 ms), alle 83 Stücke nacheinander geplant (Speicher beginnt oft neu) 4.606–4.652 gegen 4.516–4.529 ms (+2 %).
+- `OmsiXMesh.Parse` liest reine Ziffernfolgen (Anzahlen, Indizes) direkt und jede andere Zahl einmal je Datei; Wiederholungen kommen aus einem Wörterbuch. Alle 3.053 `.x`-Dateien unter `Sceneryobjects` parsen unter Mono in 5,7 statt 7,5 s.
+
+Bytegleichheit: Alle 119 Straßenstücke der Installation (Bremerhaven, „New map“, Test, Testprojekt), je als gespeichert und mit Markierungen neu geplant (Randlinie wie gespeichert, geschnitten, behalten), unter .NET und Mono: `.sco`, `model.x`, Texturen, Pfade, Anschlüsse und Mündungsdreiecke gleich zu `main`. Die 3.053 `.x`-Dateien parsen bitgleich. Im Player ergeben gleiche Klickfolgen mit altem und neuem Build dieselben drei Stückordner, dieselbe Arbeitskopie (Kacheln, Gelände) und ein byteidentisches Bildschirmfoto. Keine der Änderungen hängt vom Arbeitsstand ab; Undo und die Arbeitskopie (ADR 057) sind nicht betroffen. Nach dem Senken der Speichergrenze auf 16.384 erneut geprüft mit den 83 Stücken, die zu diesem Zeitpunkt in der Installation lagen (Testprojekt verkleinert): unter Mono und unter .NET je gleich zu `main`.
+
+Verbleibend je Vorgang (Player, nachher): Sitzung 77–135 ms, fast nur Schreiben auf die Platte (`model.x` 1–20 ms, Texturen kopieren 6–35 ms, Ordner anlegen 1–52 ms, unter Mono außerhalb des Players gemessen); Geländeanpassung 43–75 ms, davon etwa 16–22 ms Umriss des neuen Stücks (`.x` parsen und Umriss verfolgen) und 22 ms Formen des Geländes. Unter 150 ms je Klick kommt man nur mit weniger Dateiarbeit je Neubau (etwa Texturen nicht jedes Mal kopieren); das ändert die geschriebenen Dateien und ist nicht umgesetzt. Der erste Vorgang eines Laufs bleibt langsamer (Sitzung 126–202 ms, Geländeanpassung 152 ms statt 43–75; Ursache nicht einzeln gemessen, vermutlich erstes Übersetzen des Codes und kalte Dateien).
+
+Grenzen: ein Rechner, eine Karte, ein Stück; die Plattenzeiten streuen stark (anderer Unity-Prozess lief zeitweise).
+
+## Markierungen am Straßenstück: Dateiarbeit und Objektkatalog (M0/M1, 15. Dezember 2026)
+
+Gemessen im Player (Release-Build, Mono, Grundorf), Testprojekt im Scratchpad, neu aufgebaut wie oben: 180-m-Hauptstraße, Seitenstraße mit Einmündungsstück #8981 (Stück 31,9 m, `model.x` 372 KB, 4 Texturdateien mit 394 KB). Je Lauf aus demselben Arbeitsstand Auto (Both), Punkt setzen (`-markingClick 185 -100`), Punkt ziehen (`-markingDrag p0 188 -101`); vor jedem Lauf werden die Ordner `Road piece 8981*` gelöscht. Vorher = Zweig mit den Optimierungen von `PlanMarkings` plus Messpunkten (10 Läufe), nachher = mit M1 (8 Läufe), abwechselnd. Median in Millisekunden aus der Zeile „Marking edit:“, die seit M0 auch das Schreiben aufteilt (`OmsiGeneratedObjectWrite.Describe`), das erneute Lesen der Definition und die Zahl der Speicherbereinigungen nennt; die Dauer des Katalogs steht in der Zeile „Object origins:“.
+
+**M0 – Aufteilung vorher** (Punkt setzen und ziehen zusammen, 20 Vorgänge):
+
+| Posten | ms |
+|---|---|
+| Fertig (ganzer Vorgang) | 224,5 |
+| Neubau (`PlanMarkings`) | 58,5 |
+| Sitzung (`RebuildRoadPiece`) | 65,0 |
+| davon Schreiben gesamt | 9,3 |
+| – Ordner anlegen (Exists-Schleife, `CreateDirectory`) | 0,9 (erster Vorgang im Lauf 4,8) |
+| – `model.x` schreiben | 1,8 |
+| – Texturen kopieren (4 Dateien) | 4,5 (Ausreißer bis 60) |
+| – eigene Dateien (Markierungstextur) | 0,6 |
+| – `.sco` | 0,5 |
+| `.sco` wieder einlesen (`PieceDefinition`) | 1,6 (Ausreißer bis 10) |
+| Undo-Schritt und Auffrischen | 84,0, davon Geländeanpassung 74,0 |
+| Ziel neu lesen | 12,0 |
+| Speicherbereinigungen je Vorgang | 10 (Auto 15) |
+| Installationsscan nach `PushSteps` (Hintergrund) | 4.264–9.176 ms je Schritt, liest alle 6.497 `.sco` |
+
+Befund: Die Plattenarbeit in `Write` ist mit rund 9 ms klein; die früher genannten 77–135 ms für die Sitzung enthalten vor allem Lesen und Umnummerieren von Kachel und Fahrplänen sowie Wartezeit durch den Scan. Der Scan läuft bei jedem Schritt neu, über die drei Vorgänge eines Laufs ständig, und seine Zuweisungen lösen auf dem Hauptthread Speicherbereinigungen aus (Mono, Boehm, hält alle Threads an).
+
+**M1 – vorher/nachher** (Median, ms):
+
+| Vorgang | Vorher | Nachher |
+|---|---|---|
+| Auto (erster Vorgang im Lauf) | 433 | 417 |
+| Punkt setzen | 212 | 178 |
+| Punkt ziehen | 233 | 164 |
+
+| Posten (Punkt setzen und ziehen) | Vorher | Nachher |
+|---|---|---|
+| Neubau | 58,5 | 40,5 |
+| Sitzung | 65,0 | 50,0 |
+| davon Schreiben | 9,3 | 7,2 (Ordner 1,0, `model.x` 1,6, Texturen 3,9 mit 4 Hardlinks statt Kopien, eigene Dateien 0,4, `.sco` 0,3) |
+| `.sco` wieder einlesen | 1,6 | 0,6 (aus dem Speicher) |
+| Undo-Schritt und Auffrischen | 84,0 | 70,0 (Gelände 74,0 → 63,0) |
+| Ziel neu lesen | 12,0 | 5,5 |
+| Speicherbereinigungen | 10 | 6 |
+| Katalog nach dem Schritt (Hintergrund) | 4.264–9.176 ms, 6.497 Dateien | 173–280 ms, 0 Dateien gelesen (nur `Mapforge`-Ordner gelistet) |
+
+Der Gewinn kommt vor allem daher, dass der Hintergrundscan entfällt: Neubau, Sitzung und Geländeanpassung werden ohne die Last des Scans und seiner Speicherbereinigungen schneller. Hardlinks sparen bei vier kleinen Texturen kaum Zeit (Kopie und Link liegen beide bei 4–6 ms, weil vor dem Link Länge, Zeit, Stichproben und Datei-ID geprüft werden); sie sparen Platz (394 KB je Version hier, 2,2 MB bei `str_betonplatten`). **Ziel unter 150 ms nicht erreicht** (164–178 ms). Verbleibend je Klick: Neubau ~40, Sitzung ohne Schreiben ~43 (Kachel und Fahrpläne parsen, Pfade umnummerieren, Arbeitskopie speichern), Geländeanpassung ~63, Ziel ~6 ms.
+
+Bytegleichheit: Gleiche Klickfolge mit altem und neuem Player ergibt dieselben drei Stückordner (`diff -r` ohne Unterschied, 24 Dateien), dieselbe Arbeitskopie und ein byteidentisches Bildschirmfoto von oben und in 3D; ebenso eine Sternkreuzung (Straße mit `-roadPiece off`, dann `-markings`), zwei Kreuzungsordner und Arbeitskopie gleich. Im Player sind danach alle Grundtexturen der neuen Versionen Hardlinks innerhalb von `Mapforge\PerfTest` (Linkzahl 4 bzw. 2), die Quelldateien unter `Splines` behalten Linkzahl 1.
+
+Grenzen: ein Rechner, eine Karte, ein Stück mit kleinen Texturen; die Plattenzeiten streuen (Ausreißer bis 60 ms beim Kopieren). Der erste Lauf nach dem Kopieren eines frisch gebauten Players war deutlich langsamer (bis 1.151 ms) und ist im Median enthalten.
+
 ## Verbleibende Engpässe
 
 1. ~~`UpdatePlacements` baut nach jeder Bearbeitung alle Platzierungen neu~~ – seit Stufe 5 nur die geänderten Kacheln (Bild danach ~8 ms). Das Auffrischen selbst kostet auf Spandau weiter ~85 ms (Kachelliste, Umrisse, Geländelöcher, Auswahl).

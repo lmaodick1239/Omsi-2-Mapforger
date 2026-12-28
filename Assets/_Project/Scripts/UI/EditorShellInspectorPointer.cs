@@ -569,14 +569,14 @@ namespace OmsiMapEditor.UI
                 OmsiMapGeometry.GetLocalFrameAt(spline, spline.LengthMeters / 2.0, out var local, out _);
                 sumX += local.X + (tile.X - selectedSplineTile.X) * tileSize;
                 sumY += local.Y + (tile.Y - selectedSplineTile.Y) * tileSize;
-                sumHeight += spline.Height + (spline.EndHeight - spline.Height) / 2.0 + 0.1;
+                sumHeight += spline.HeightAt(spline.LengthMeters / 2.0) + 0.1;
                 count++;
                 // Five points along the centre line give the spline's extent on the screen.
                 for (var step = 0; step <= 4; step++)
                 {
                     var fraction = step / 4.0;
                     OmsiMapGeometry.GetLocalFrameAt(spline, spline.LengthMeters * fraction, out var along, out _);
-                    extentPoints.Add(new ExtentPoint { Tile = tile, X = along.X, Y = along.Y, Height = spline.Height + (spline.EndHeight - spline.Height) * fraction + 0.1 });
+                    extentPoints.Add(new ExtentPoint { Tile = tile, X = along.X, Y = along.Y, Height = spline.HeightAt(spline.LengthMeters * fraction) + 0.1 });
                 }
             }
 

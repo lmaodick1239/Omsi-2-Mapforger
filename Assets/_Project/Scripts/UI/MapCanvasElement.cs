@@ -240,7 +240,15 @@ namespace OmsiMapEditor.UI
 
         private readonly Dictionary<string, Footprint> footprints = new Dictionary<string, Footprint>(StringComparer.OrdinalIgnoreCase);
 
-        private enum DragMode { None, Pan, MovePending, Move, Rotate, Box, Orbit, OrbitPan, Turn, SplineEnd, JunctionArm }
+        private enum DragMode { None, Pan, MovePending, Move, Rotate, Box, Orbit, OrbitPan, Turn, SplineEnd, JunctionArm, MarkingPoint }
+
+        /// <summary>How an anchor of the markings tool is drawn: a ring, or a diamond for a free marking point, filled where it snapped and hollow where it was set freely.</summary>
+        public enum MarkingAnchorKind : byte
+        {
+            Anchor,
+            SnappedPoint,
+            FreePoint
+        }
 
         private sealed class SplinePath
         {
@@ -251,6 +259,9 @@ namespace OmsiMapEditor.UI
             /// <summary>Heights at both ends, for markers in the 3D view.</summary>
             public float StartHeight;
             public float EndHeight;
+
+            /// <summary>The centre line's height at each of <see cref="Points"/>, along the spline's height curve.</summary>
+            public float[] Heights;
             public Vector2[] Points;
             public OmsiMapPoint TrafficLabelPoint;
             public Rect Bounds;
@@ -351,6 +362,10 @@ namespace OmsiMapEditor.UI
         // The anchors of the markings tool (ADR 044) in map coordinates with their heights, the one under the pointer and
         // the one a line starts from; -1 for none.
         private readonly List<Vector3> markingAnchors = new List<Vector3>();
+        private readonly List<MarkingAnchorKind> markingAnchorKinds = new List<MarkingAnchorKind>();
+        private Vector2? markingSnapTarget;
+        private Vector2 markingSnapDirection;
+        private bool markingDragMoved;
         private int hoveredAnchor = -1;
         private int pickedAnchor = -1;
 
@@ -362,6 +377,7 @@ namespace OmsiMapEditor.UI
 
         /// <summary>World positions of the arm handles of the selected junction, or none.</summary>
         private readonly List<OmsiMapPoint> armHandles = new List<OmsiMapPoint>();
+        private int armDiamondsFrom = int.MaxValue;
 
         /// <summary>Free spline ends are drawn while building roads from this scale on.</summary>
         private const float FreeEndMetersPerPixel = 2f;
@@ -659,6 +675,30 @@ namespace OmsiMapEditor.UI
         /// <summary>While building roads: a left click at a world position.</summary>
         public event Action<double, double> RoadClicked;
 
+        /// <summary>While building roads: raised just before <see cref="RoadClicked"/> with whether Shift was held.</summary>
+        public event Action<double, double, bool> RoadClickedWithShift;
+
+        /// <summary>A marking point is pressed in the plan view; the index is its place among the anchors given to <see cref="SetMarkingAnchors"/>.</summary>
+        public event Action<int> MarkingPointDragStarted;
+
+        /// <summary>The pressed marking point was dragged past the click threshold to a world position; true while Shift is held.</summary>
+        public event Action<double, double, bool> MarkingPointDragged;
+
+        /// <summary>The dragged marking point was let go at a world position; true while Shift is held.</summary>
+        public event Action<double, double, bool> MarkingPointDropped;
+
+        /// <summary>Dragging a marking point was cancelled, or the press ended as a click; nothing is moved.</summary>
+        public event Action MarkingPointDragCancelled;
+
+        /// <summary>True while Shift was held at the last pointer move over the map.</summary>
+        public bool PointerShift { get; private set; }
+
+        /// <summary>Takes a Shift pressed or released without the pointer moving, so what depends on it can be shown at once.</summary>
+        public void SetPointerShift(bool held)
+        {
+            PointerShift = held;
+        }
+
         /// <summary>While building roads: the left button was let go, as when a brush stroke ends.</summary>
         public event Action RoadReleased;
 
@@ -685,6 +725,15 @@ namespace OmsiMapEditor.UI
 
         /// <summary>Dragging an arm handle was cancelled; nothing changes.</summary>
         public event Action ArmDragCancelled;
+
+        /// <summary>True while an arm handle is held by the pointer (not for drags started without one, e.g. by a command-line argument); set before <see cref="ArmDragStarted"/>.</summary>
+        public bool ArmGrabbed { get; private set; }
+
+        /// <summary>Where the pointer pressed the arm handle, in world east and north; valid while <see cref="ArmGrabbed"/> and at <see cref="ArmDropped"/>.</summary>
+        public (double X, double Y) ArmGrabPoint { get; private set; }
+
+        /// <summary>True once the pointer has left the press point by the drag threshold since the arm handle was grabbed; a release before that is a click.</summary>
+        public bool ArmDragMoved { get; private set; }
 
         /// <summary>The selection was moved, or its object rotated, by dragging and the pointer was released.</summary>
         public event Action<List<MapObjectEdit>> ObjectsEdited;
@@ -1279,9 +1328,12 @@ namespace OmsiMapEditor.UI
         /// Shows a round handle on each arm of a junction the editor made, at world positions; dragging one turns that
         /// arm. Null or empty hides them.
         /// </summary>
-        public void SetArmHandles(IEnumerable<OmsiMapPoint> points)
+        /// <param name="points">The handles' world positions; their index is what <see cref="ArmDragStarted"/> reports.</param>
+        /// <param name="diamondsFrom">The handles from this index on are drawn as diamonds (a handle that slides instead of turns); the others are round.</param>
+        public void SetArmHandles(IEnumerable<OmsiMapPoint> points, int diamondsFrom = int.MaxValue)
         {
             armHandles.Clear();
+            armDiamondsFrom = diamondsFrom;
             if (points != null)
                 armHandles.AddRange(points);
             MarkDirtyRepaint();
@@ -1291,18 +1343,56 @@ namespace OmsiMapEditor.UI
         /// The anchors the markings tool offers, as world points with heights, replacing those drawn before; null clears them.
         /// <paramref name="hovered"/> and <paramref name="picked"/> are indices into them, or -1.
         /// </summary>
-        public void SetMarkingAnchors(IList<OmsiMapPoint> points, IList<double> heights, int hovered, int picked)
+        public void SetMarkingAnchors(IList<OmsiMapPoint> points, IList<double> heights, int hovered, int picked, IList<MarkingAnchorKind> kinds = null)
         {
             markingAnchors.Clear();
+            markingAnchorKinds.Clear();
             if (points != null)
                 for (var index = 0; index < points.Count; index++)
                 {
                     var map = WorldToMap(points[index]);
                     markingAnchors.Add(new Vector3(map.x, heights != null && index < heights.Count ? (float)heights[index] : float.NaN, map.y));
+                    markingAnchorKinds.Add(kinds != null && index < kinds.Count ? kinds[index] : MarkingAnchorKind.Anchor);
                 }
             hoveredAnchor = hovered;
             pickedAnchor = picked;
             roadPreviewOverlay.MarkDirtyRepaint();
+        }
+
+        /// <summary>
+        /// Marks where a marking point would snap to: a crosshair at the target with a short guide line along the place it lies on, in
+        /// the direction given as a world offset; null clears it.
+        /// </summary>
+        public void SetMarkingSnapTarget(OmsiMapPoint? target, double directionX, double directionY)
+        {
+            if (!target.HasValue)
+                markingSnapTarget = null;
+            else
+            {
+                markingSnapTarget = WorldToMap(target.Value);
+                var direction = WorldToMap(new OmsiMapPoint(target.Value.X + directionX, target.Value.Y + directionY)) - markingSnapTarget.Value;
+                markingSnapDirection = direction.sqrMagnitude > 1e-12f ? direction.normalized : Vector2.zero;
+            }
+            MarkDirtyRepaint();
+        }
+
+        /// <summary>The marking point under a screen position within a few pixels, the nearest, as its place among the anchors, or -1.</summary>
+        private int MarkingPointAt(Vector2 screen)
+        {
+            var best = -1;
+            var bestDistance = 10f;
+            for (var index = 0; index < markingAnchors.Count && index < markingAnchorKinds.Count; index++)
+            {
+                if (markingAnchorKinds[index] == MarkingAnchorKind.Anchor)
+                    continue;
+                var distance = Vector2.Distance(screen, MapToScreen(new Vector2(markingAnchors[index].x, markingAnchors[index].z)));
+                if (distance <= bestDistance)
+                {
+                    best = index;
+                    bestDistance = distance;
+                }
+            }
+            return best;
         }
 
         /// <summary>Dashed construction lines for the road tool as world polylines, replacing those drawn before; null clears them.</summary>
@@ -1350,6 +1440,8 @@ namespace OmsiMapEditor.UI
             roadGuides.Clear();
             roadGuideHeights.Clear();
             markingAnchors.Clear();
+            markingAnchorKinds.Clear();
+            markingSnapTarget = null;
             roadPreview.Clear();
             roadPreviewHeights.Clear();
             roadIssues.Clear();
@@ -1931,11 +2023,15 @@ namespace OmsiMapEditor.UI
             if (world.Length < 2)
                 return null;
             var points = new Vector2[world.Length];
+            var heights = new float[world.Length];
             for (var index = 0; index < world.Length; index++)
+            {
                 points[index] = new Vector2((float)(world[index].X - x), (float)(world[index].Y - y));
+                heights[index] = (float)snapshot.HeightAt(snapshot.LengthMeters * index / (world.Length - 1));
+            }
             return new SplinePath { Tile = tile, Record = record, AssetPath = snapshot.AssetPath, Points = points,
                 Bounds = Bounds(points), HasRules = hasRules, StartHeight = (float)snapshot.Height,
-                EndHeight = (float)snapshot.EndHeight, TrafficLabelPoint = world[world.Length / 2] };
+                EndHeight = (float)snapshot.EndHeight, Heights = heights, TrafficLabelPoint = world[world.Length / 2] };
         }
 
         private void CacheSplineExtent(string asset)
@@ -2515,27 +2611,47 @@ namespace OmsiMapEditor.UI
         {
             if (!ArmHandlesShown || dragMode == DragMode.JunctionArm || IsDraggingObject())
                 return;
-            foreach (var point in armHandles)
+            for (var index = 0; index < armHandles.Count; index++)
             {
                 painter.fillColor = handleFillColor;
                 painter.strokeColor = selectedObjectColor;
                 painter.lineWidth = 2f;
                 painter.BeginPath();
-                AddCircle(painter, MapToScreen(WorldToMap(point)), HandleRadius);
+                var centre = MapToScreen(WorldToMap(armHandles[index]));
+                if (index >= armDiamondsFrom)
+                {
+                    // A diamond reaches further than a circle of the same radius: a little smaller, so both read as the same size.
+                    var reach = HandleRadius * 1.15f;
+                    painter.MoveTo(new Vector2(centre.x, centre.y - reach));
+                    painter.LineTo(new Vector2(centre.x + reach, centre.y));
+                    painter.LineTo(new Vector2(centre.x, centre.y + reach));
+                    painter.LineTo(new Vector2(centre.x - reach, centre.y));
+                    painter.ClosePath();
+                }
+                else
+                    AddCircle(painter, centre, HandleRadius);
                 painter.Fill();
                 painter.Stroke();
             }
         }
 
-        /// <summary>The arm handle under a screen position, by its place, or -1.</summary>
+        /// <summary>The arm handle nearest to a screen position within reach, by its place, or -1 (two handles close together: the nearer one).</summary>
         private int ArmHandleAt(Vector2 screen)
         {
             if (!ArmHandlesShown)
                 return -1;
+            var found = -1;
+            var best = HandleRadius + 3f;
             for (var index = 0; index < armHandles.Count; index++)
-                if (Vector2.Distance(screen, MapToScreen(WorldToMap(armHandles[index]))) <= HandleRadius + 3f)
-                    return index;
-            return -1;
+            {
+                var distance = Vector2.Distance(screen, MapToScreen(WorldToMap(armHandles[index])));
+                if (distance <= best)
+                {
+                    best = distance;
+                    found = index;
+                }
+            }
+            return found;
         }
 
         /// <summary>
@@ -2582,6 +2698,12 @@ namespace OmsiMapEditor.UI
             foreach (var anchor in markingAnchors)
                 anchors.Add(MapToScreen(new Vector2(anchor.x, anchor.z)));
             DrawMarkingAnchors(painter, anchors);
+            if (markingSnapTarget.HasValue)
+            {
+                var snapTarget = markingSnapTarget.Value;
+                DrawMarkingSnap(painter, MapToScreen(snapTarget), MapToScreen(snapTarget - markingSnapDirection * (14f * metersPerPixel)),
+                    MapToScreen(snapTarget + markingSnapDirection * (14f * metersPerPixel)));
+            }
 
             if (roadPreview.Count > 0)
             {
@@ -2708,6 +2830,16 @@ namespace OmsiMapEditor.UI
                     : new Vector2(float.NaN, float.NaN));
             }
             DrawMarkingAnchors(painter, anchors);
+            if (markingSnapTarget.HasValue)
+            {
+                var snapTarget = markingSnapTarget.Value;
+                Vector2? Project(Vector2 at) => camera.TryProject(new Vector3(at.x, GroundAt(at) + lift, at.y), out var screen) ? screen : (Vector2?)null;
+                var middle = Project(snapTarget);
+                var before = Project(snapTarget - markingSnapDirection * 1.5f);
+                var after = Project(snapTarget + markingSnapDirection * 1.5f);
+                if (middle.HasValue && before.HasValue && after.HasValue)
+                    DrawMarkingSnap(painter, middle.Value, before.Value, after.Value);
+            }
 
             for (var pass = 0; pass < 2; pass++)
             {
@@ -3014,11 +3146,49 @@ namespace OmsiMapEditor.UI
                     continue;
                 var picked = index == pickedAnchor;
                 var hovered = index == hoveredAnchor;
+                var kind = index < markingAnchorKinds.Count ? markingAnchorKinds[index] : MarkingAnchorKind.Anchor;
+                if (kind != MarkingAnchorKind.Anchor)
+                {
+                    // A free marking point: a diamond in the colour of the anchors, full where it snapped, hollow where it was set freely.
+                    var size = picked || hovered ? 7f : 5.5f;
+                    painter.fillColor = picked ? placementColor : kind == MarkingAnchorKind.SnappedPoint ? splineColor : handleFillColor;
+                    painter.strokeColor = picked || hovered ? placementColor : splineColor;
+                    painter.lineWidth = 1.5f;
+                    painter.BeginPath();
+                    painter.MoveTo(screen[index] + new Vector2(0f, -size));
+                    painter.LineTo(screen[index] + new Vector2(size, 0f));
+                    painter.LineTo(screen[index] + new Vector2(0f, size));
+                    painter.LineTo(screen[index] + new Vector2(-size, 0f));
+                    painter.ClosePath();
+                    painter.Fill();
+                    painter.Stroke();
+                    continue;
+                }
                 painter.fillColor = picked ? placementColor : handleFillColor;
                 painter.strokeColor = picked || hovered ? placementColor : splineColor;
                 painter.BeginPath();
                 AddCircle(painter, screen[index], picked || hovered ? 6f : 4f);
                 painter.Fill();
+                painter.Stroke();
+            }
+        }
+
+        /// <summary>Where a marking point would snap to: a crosshair with a short guide line along the place it lies on.</summary>
+        private void DrawMarkingSnap(Painter2D painter, Vector2 target, Vector2 guideFrom, Vector2 guideTo)
+        {
+            painter.lineCap = LineCap.Butt;
+            // A dark halo under the colour keeps the crosshair legible on the map.
+            for (var pass = 0; pass < 2; pass++)
+            {
+                painter.strokeColor = pass == 0 ? handleFillColor : placementColor;
+                painter.lineWidth = pass == 0 ? 4f : 1.5f;
+                painter.BeginPath();
+                painter.MoveTo(guideFrom);
+                painter.LineTo(guideTo);
+                painter.MoveTo(target + new Vector2(-9f, 0f));
+                painter.LineTo(target + new Vector2(9f, 0f));
+                painter.MoveTo(target + new Vector2(0f, -9f));
+                painter.LineTo(target + new Vector2(0f, 9f));
                 painter.Stroke();
             }
         }
@@ -3490,6 +3660,14 @@ namespace OmsiMapEditor.UI
 
         private void OnPointerDown(PointerDownEvent evt)
         {
+            if (dragMode == DragMode.JunctionArm && evt.button == 1)
+            {
+                // A right click during a handle drag cancels it like Esc; no context menu follows (no right-click candidate is noted).
+                CancelDrag();
+                evt.StopPropagation();
+                return;
+            }
+
             if (summary == null || !hasView || dragMode != DragMode.None)
                 return;
 
@@ -3513,7 +3691,10 @@ namespace OmsiMapEditor.UI
                 {
                     var ground = GroundPoint(OrbitCamera().RayThrough(position));
                     if (ground.HasValue)
+                    {
+                        RoadClickedWithShift?.Invoke(ground.Value.x + originX, ground.Value.z + originY, evt.shiftKey);
                         RoadClicked?.Invoke(ground.Value.x + originX, ground.Value.z + originY);
+                    }
                 }
                 else if (evt.button == 0)
                     PointerDown3D(position, evt.pointerId, evt.ctrlKey || evt.commandKey, evt.shiftKey);
@@ -3547,7 +3728,18 @@ namespace OmsiMapEditor.UI
 
             if (roadMode)
             {
+                // A marking point is pressed rather than clicked: it may be dragged, and a press let go in place is the click.
+                var markingPoint = MarkingPointAt(position);
+                if (markingPoint >= 0)
+                {
+                    BeginDrag(DragMode.MarkingPoint, evt.pointerId, position);
+                    markingDragMoved = false;
+                    MarkingPointDragStarted?.Invoke(markingPoint);
+                    evt.StopPropagation();
+                    return;
+                }
                 var world = ScreenToMap(position);
+                RoadClickedWithShift?.Invoke(world.x + originX, world.y + originY, evt.shiftKey);
                 RoadClicked?.Invoke(world.x + originX, world.y + originY);
                 evt.StopPropagation();
                 return;
@@ -3563,6 +3755,10 @@ namespace OmsiMapEditor.UI
             if (armHandle >= 0)
             {
                 BeginDrag(DragMode.JunctionArm, evt.pointerId, position);
+                var grabbed = ScreenToMap(position);
+                ArmGrabPoint = (grabbed.x + originX, grabbed.y + originY);
+                ArmGrabbed = true;
+                ArmDragMoved = false;
                 ArmDragStarted?.Invoke(armHandle);
                 evt.StopPropagation();
                 return;
@@ -3874,14 +4070,16 @@ namespace OmsiMapEditor.UI
                 {
                     var x = new double[path.Points.Length];
                     var y = new double[path.Points.Length];
+                    var heights = new double[path.Points.Length];
                     for (var index = 0; index < x.Length; index++)
                     {
                         x[index] = path.Points[index].x;
                         y[index] = path.Points[index].y;
+                        heights[index] = path.Heights[index];
                     }
                     // A mirrored spline shows its cross-section turned over.
                     var mirrored = path.Record.IsMirrored;
-                    path.Ribbon = new OmsiSplineRibbon(path, x, y, path.StartHeight, path.EndHeight, mirrored ? -extent.Value.y : extent.Value.x,
+                    path.Ribbon = new OmsiSplineRibbon(path, x, y, heights, mirrored ? -extent.Value.y : extent.Value.x,
                         mirrored ? -extent.Value.x : extent.Value.y, extent.Value.z);
                 }
             }
@@ -4566,7 +4764,7 @@ namespace OmsiMapEditor.UI
                 var last = path.Points.Length - 1;
                 var heights = new List<Vector3>(path.Points.Length);
                 for (var index = 0; index <= last; index++)
-                    heights.Add(new Vector3(path.Points[index].x, Mathf.Lerp(path.StartHeight, path.EndHeight, (float)index / last) + lift + 0.15f,
+                    heights.Add(new Vector3(path.Points[index].x, path.Heights[index] + lift + 0.15f,
                         path.Points[index].y));
                 StrokeWorldLine(painter, camera, heights, true);
             }
@@ -4777,8 +4975,16 @@ namespace OmsiMapEditor.UI
 
         private void OnPointerMove(PointerMoveEvent evt)
         {
+            // UI Toolkit reports a second pressed button during a captured drag as a move that names the button.
+            if (dragMode == DragMode.JunctionArm && evt.button == 1)
+            {
+                CancelDrag();
+                evt.StopPropagation();
+                return;
+            }
             var position = (Vector2)evt.localPosition;
             hoverPosition = position;
+            PointerShift = evt.shiftKey;
             if (pointerBadge != null && pointerBadgeIcon != null)
                 MovePointerBadge(position);
             if (ReportGroundPointer && GroundPointerMoved != null)
@@ -4832,8 +5038,19 @@ namespace OmsiMapEditor.UI
                     SplineEndDragged?.Invoke(dragged.x + originX, dragged.y + originY, evt.altKey);
                     break;
                 case DragMode.JunctionArm:
+                    if (!ArmDragMoved && Vector2.Distance(position, dragStartPointer) >= DragThreshold)
+                        ArmDragMoved = true;
                     var turned = ScreenToMap(position);
                     ArmDragged?.Invoke(turned.x + originX, turned.y + originY, evt.altKey);
+                    break;
+                case DragMode.MarkingPoint:
+                    if (!markingDragMoved && Vector2.Distance(position, dragStartPointer) >= DragThreshold)
+                        markingDragMoved = true;
+                    if (markingDragMoved)
+                    {
+                        var carried = ScreenToMap(position);
+                        MarkingPointDragged?.Invoke(carried.x + originX, carried.y + originY, evt.shiftKey);
+                    }
                     break;
                 case DragMode.Pan:
                     var delta = position - dragLastPointer;
@@ -4927,7 +5144,27 @@ namespace OmsiMapEditor.UI
             {
                 var released = ScreenToMap((Vector2)evt.localPosition);
                 EndDrag();
+                if (Vector2.Distance((Vector2)evt.localPosition, dragStartPointer) >= DragThreshold)
+                    ArmDragMoved = true;
                 ArmDropped?.Invoke(released.x + originX, released.y + originY, evt.altKey);
+                ArmGrabbed = false;
+                MarkDirtyRepaint();
+                evt.StopPropagation();
+                return;
+            }
+            if (finished == DragMode.MarkingPoint)
+            {
+                var moved = markingDragMoved;
+                var letGo = ScreenToMap(moved ? (Vector2)evt.localPosition : dragStartPointer);
+                EndDrag();
+                if (moved)
+                    MarkingPointDropped?.Invoke(letGo.x + originX, letGo.y + originY, evt.shiftKey);
+                else
+                {
+                    MarkingPointDragCancelled?.Invoke();
+                    RoadClickedWithShift?.Invoke(letGo.x + originX, letGo.y + originY, evt.shiftKey);
+                    RoadClicked?.Invoke(letGo.x + originX, letGo.y + originY);
+                }
                 MarkDirtyRepaint();
                 evt.StopPropagation();
                 return;
@@ -5178,7 +5415,7 @@ namespace OmsiMapEditor.UI
                 Vector2? previous = null;
                 for (var index = 0; index < count; index++)
                 {
-                    var height = Mathf.Lerp(spline.StartHeight, spline.EndHeight, count > 1 ? index / (float)(count - 1) : 0f);
+                    var height = spline.Heights[index];
                     var point = spline.Points[index];
                     Vector2? current = camera.TryProject(new Vector3(point.x, height, point.y), out var screen) ? screen : (Vector2?)null;
                     var touches = current.HasValue && (previous.HasValue
@@ -5214,17 +5451,29 @@ namespace OmsiMapEditor.UI
             return result;
         }
 
+        /// <summary>Cancels a running handle drag (road piece or junction arm) like Esc, e.g. when undo or redo changes the working copy under it.</summary>
+        public void CancelArmDrag()
+        {
+            if (dragMode == DragMode.JunctionArm)
+                CancelDrag();
+        }
+
         private void CancelDrag()
         {
             if (dragMode == DragMode.None)
                 return;
             var splineEnd = dragMode == DragMode.SplineEnd;
             var arm = dragMode == DragMode.JunctionArm;
+            var markingPoint = dragMode == DragMode.MarkingPoint;
             EndDrag();
+            if (arm)
+                ArmGrabbed = false;
             if (splineEnd)
                 SplineEndDragCancelled?.Invoke();
             if (arm)
                 ArmDragCancelled?.Invoke();
+            if (markingPoint)
+                MarkingPointDragCancelled?.Invoke();
             MarkDirtyRepaint();
         }
 

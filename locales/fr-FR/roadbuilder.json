@@ -252,5 +252,15 @@
   "roadbuilder.window.note.width": "{kind} {lane} fait {fitted, number, 0.00} m de large au lieu de {original, number, 0.00} m, comme son type le permet.",
   "roadbuilder.window.note.lanes": "Seules les {limit} premières voies sont prises.",
   "roadbuilder.window.note.tracks": "Les rails hors de la chaussée sont laissés de côté.",
-  "roadbuilder.status.edit_foreign": "Constructeur de routes : {name} n'est pas dans le dossier de ce projet ; enregistrez-le comme nouveau type."
+  "roadbuilder.status.edit_foreign": "Constructeur de routes : {name} n'est pas dans le dossier de ce projet ; enregistrez-le comme nouveau type.",
+  "roadbuilder.rewrite.menu": "Réécrire les types de route...",
+  "roadbuilder.rewrite.button": "Réécrire les types de route",
+  "roadbuilder.rewrite.tooltip": "Réécrit chaque type de route que ce projet a créé avec MapWorks à partir de sa propre description avec le générateur actuel, et met à jour les routes qui l'utilisent. Une seule étape d'annulation. Les types qui ne changeraient pas sont laissés tels quels.",
+  "roadbuilder.rewrite.title": "Réécrire les types de route",
+  "roadbuilder.rewrite.text": "Cela réécrit {types, plural, one {# type de route} other {# types de route}} de ce projet à partir de leurs propres descriptions avec le générateur actuel. {roads, plural, =0 {Aucune route de cette carte ne les utilise.} one {# route de cette carte les utilise et suit.} other {# routes de cette carte les utilisent et suivent.}} Les carrefours construits avec eux sont refaits ; les types qui ne changeraient pas sont laissés tels quels. Ctrl+Z annule tout en une seule étape.",
+  "roadbuilder.rewrite.ok": "Réécrire",
+  "roadbuilder.rewrite.step": "la réécriture de {count, plural, one {# type de route} other {# types de route}}",
+  "roadbuilder.rewrite.status": "Constructeur de routes : {rewritten, plural, one {# type de route réécrit} other {# types de route réécrits}}, {roads, plural, one {# route mise à jour} other {# routes mises à jour}} ; {unchanged} inchangés{hasFailed, select, yes { ; échecs : {failed}} other {}}. Ctrl+Z rétablit tout.",
+  "roadbuilder.rewrite.none": "Constructeur de routes : ce projet n'a aucun type de route créé avec MapWorks à réécrire.",
+  "roadbuilder.rewrite.failed": "Constructeur de routes : les types de route de ce projet sont illisibles : {reason}"
 }

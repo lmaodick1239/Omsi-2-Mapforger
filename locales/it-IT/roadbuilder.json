@@ -252,5 +252,15 @@
   "roadbuilder.window.note.width": "{kind} {lane} è largo {fitted, number, 0.00} m invece di {original, number, 0.00} m, come consente il suo tipo.",
   "roadbuilder.window.note.lanes": "Vengono prese solo le prime {limit} corsie.",
   "roadbuilder.window.note.tracks": "I binari fuori dalla carreggiata vengono tralasciati.",
-  "roadbuilder.status.edit_foreign": "Costruttore di strade: {name} non è nella cartella di questo progetto; salvalo come nuovo tipo."
+  "roadbuilder.status.edit_foreign": "Costruttore di strade: {name} non è nella cartella di questo progetto; salvalo come nuovo tipo.",
+  "roadbuilder.rewrite.menu": "Riscrivi i tipi di strada...",
+  "roadbuilder.rewrite.button": "Riscrivi i tipi di strada",
+  "roadbuilder.rewrite.tooltip": "Riscrive ogni tipo di strada creato da questo progetto con MapWorks a partire dalla sua descrizione, con il generatore attuale, e aggiorna le strade che lo usano. Un solo passo di annullamento. I tipi che non cambierebbero restano com'erano.",
+  "roadbuilder.rewrite.title": "Riscrivi i tipi di strada",
+  "roadbuilder.rewrite.text": "Questo riscrive {types, plural, one {# tipo di strada} other {# tipi di strada}} di questo progetto dalle loro descrizioni con il generatore attuale. {roads, plural, =0 {Nessuna strada di questa mappa li usa.} one {# strada di questa mappa li usa e si aggiorna.} other {# strade di questa mappa li usano e si aggiornano.}} Gli incroci costruiti con essi vengono rifatti; i tipi che non cambierebbero restano com'erano. Ctrl+Z annulla tutto in un solo passo.",
+  "roadbuilder.rewrite.ok": "Riscrivi",
+  "roadbuilder.rewrite.step": "la riscrittura di {count, plural, one {# tipo di strada} other {# tipi di strada}}",
+  "roadbuilder.rewrite.status": "Costruttore di strade: {rewritten, plural, one {# tipo di strada riscritto} other {# tipi di strada riscritti}}, {roads, plural, one {# strada aggiornata} other {# strade aggiornate}}; {unchanged} invariati{hasFailed, select, yes {; falliti: {failed}} other {}}. Ctrl+Z ripristina tutto.",
+  "roadbuilder.rewrite.none": "Costruttore di strade: questo progetto non ha tipi di strada creati con MapWorks da riscrivere.",
+  "roadbuilder.rewrite.failed": "Costruttore di strade: i tipi di strada di questo progetto non si possono leggere: {reason}"
 }

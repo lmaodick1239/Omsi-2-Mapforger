@@ -108,6 +108,38 @@ namespace OmsiMapEditor.Tests
         }
 
         [Test]
+        public void RoadsWhoseGroundTheEditorFittedCutNoAlignmentHole()
+        {
+            // An 8 m road with terrain alignment and no hole profile: OMSI cuts its contour, 0.3 m inside the edges.
+            File.WriteAllText(Path.Combine(installation, "Splines", "road.sli"),
+                "[texture]\r\nroad.bmp\r\n\r\n[profile]\r\n0\r\n\r\n[profilepnt]\r\n-4\r\n0\r\n0\r\n1\r\n\r\n[profilepnt]\r\n4\r\n0\r\n1\r\n1\r\n");
+            var original = new OmsiSplineRecord { Id = 5, AssetPath = @"Splines\road.sli", LocalX = 100, LocalY = 0, LengthMeters = 100, AlignsTerrain = true };
+            var built = new OmsiSplineRecord { Id = 900, AssetPath = @"Splines\road.sli", LocalX = 200, LocalY = 0, LengthMeters = 100, AlignsTerrain = true };
+            var splines = new List<KeyValuePair<long, OmsiSplineRecord>>
+            {
+                new KeyValuePair<long, OmsiSplineRecord>(OmsiTerrainHoleCatalog.TileKey(0, 0), original),
+                new KeyValuePair<long, OmsiSplineRecord>(OmsiTerrainHoleCatalog.TileKey(0, 0), built)
+            };
+            var available = new HashSet<long> { OmsiTerrainHoleCatalog.TileKey(0, 0) };
+            var resolution = OmsiTerrainHoleMask.Resolution;
+            double pixel = 300.0 / resolution;
+            byte At(OmsiTerrainHoleMask mask, double x, double y) => mask.Pixels[(int)(y / pixel) * resolution + (int)(x / pixel)];
+
+            var all = new OmsiTerrainHoleCatalog(installation).Build(new List<OmsiHolePlacement>(), splines, new OmsiSplineProfileCatalog(installation), available, 300)
+                [OmsiTerrainHoleCatalog.TileKey(0, 0)];
+            Assert.AreEqual(255, At(all, 101, 50));
+            Assert.AreEqual(0, At(all, 103.9, 50), "The ground reaches 0.3 m under the edge.");
+            Assert.AreEqual(255, At(all, 201, 50));
+
+            // The editor fitted the ground under the road it built 15 cm below the surface: no hole there, the original road keeps its own.
+            var fitted = new OmsiTerrainHoleCatalog(installation).Build(new List<OmsiHolePlacement>(), splines, new OmsiSplineProfileCatalog(installation), available, 300,
+                spline => spline.Id >= 900)[OmsiTerrainHoleCatalog.TileKey(0, 0)];
+            Assert.AreEqual(255, At(fitted, 101, 50));
+            Assert.AreEqual(0, At(fitted, 201, 50));
+            Assert.AreEqual(0, At(fitted, 199, 50));
+        }
+
+        [Test]
         public void ReadsHoleSectionsOfObjectsAndProfiles()
         {
             var sceneryObject = OmsiSceneryObject.Parse(Encoding.ASCII.GetBytes("[mesh]\r\na.o3d\r\n\r\n[terrainhole]\r\na_hole.o3d\r\n"));

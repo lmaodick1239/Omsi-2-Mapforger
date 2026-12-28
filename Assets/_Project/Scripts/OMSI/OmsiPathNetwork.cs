@@ -13,6 +13,11 @@ namespace OmsiMapEditor.OMSI
 
         internal OmsiMapPoint[] Points;
 
+        /// <summary>Absolute heights where the lane starts and ends in its way of travel.</summary>
+        public double StartHeight => Forward ? Path.StartHeight : Path.EndHeight;
+
+        public double EndHeight => Forward ? Path.EndHeight : Path.StartHeight;
+
         /// <summary>The lane's line in world metres, in the way of travel.</summary>
         public OmsiMapPoint[] Geometry => Points;
         internal double PolylineLength;
@@ -49,8 +54,9 @@ namespace OmsiMapEditor.OMSI
 
     /// <summary>
     /// The vehicle lanes of a map as a directed graph (ADR 093): each path of the wanted kind once for each way it may be driven, a lane leads
-    /// on to those that start within <see cref="OmsiMapPaths.LinkMeters"/> where it ends, heading the same way within
-    /// <see cref="OmsiMapPaths.LinkDegrees"/>, which is how openOMSI links lanes. It places a stop on the lane beside it and finds the shortest way
+    /// on to those of its kind that start within <see cref="OmsiMapPaths.LinkMeters"/> where it ends, heading the same way within
+    /// <see cref="OmsiMapPaths.LinkDegrees"/> and less than <see cref="OmsiMapPaths.LinkHeightMeters"/> above or below, which is how openOMSI
+    /// links lanes (Network::can_link). It places a stop on the lane beside it and finds the shortest way
     /// from one stop to the next.
     /// </summary>
     public sealed class OmsiPathNetwork
@@ -154,7 +160,8 @@ namespace OmsiMapEditor.OMSI
                             var begin = other.Points[0];
                             var distance = Math.Sqrt((begin.X - end.X) * (begin.X - end.X) + (begin.Y - end.Y) * (begin.Y - end.Y));
                             var turn = Math.Abs(OmsiRoadPlanner.Normalize(Heading(begin, other.Points[1]) - endHeading));
-                            if (distance <= OmsiMapPaths.LinkMeters && turn < OmsiMapPaths.LinkDegrees)
+                            if (distance <= OmsiMapPaths.LinkMeters && turn < OmsiMapPaths.LinkDegrees && other.Path.Kind == lane.Path.Kind &&
+                                OmsiMapPaths.HeightsJoin(lane.Path.Kind, other.StartHeight, lane.EndHeight))
                                 lane.Next.Add(candidate);
                         }
                     }

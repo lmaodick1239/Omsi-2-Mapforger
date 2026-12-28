@@ -450,6 +450,9 @@
 .road-window-notice-error { background-color: var(--mf-color-error-tint); border-color: var(--mf-color-error); }
 .picker-field.road-window-notice-name { flex-grow: 1; flex-shrink: 1; min-width: 140px; margin: 2px 4px; }
 .road-window-delete { margin: 0 0 0 var(--mf-space-2); flex-shrink: 0; }
+.road-window-rewrite { margin: 0 0 0 var(--mf-space-2); flex-shrink: 0; }
+.road-window-icon-only > Label { display: none; }
+.road-window-icon-only > .icon { margin-right: 0; }
 .road-window-actions > .map-control-button:disabled { opacity: 0.45; }
 .road-window-add-toggle { flex-direction: row; align-items: center; justify-content: center; height: 30px; margin: var(--mf-space-2) 0 0 0; padding: 0 10px; color: var(--mf-color-text-secondary); background-color: var(--mf-color-clear); border-width: 0; border-radius: var(--mf-radius-sm); }
 .road-window-add-toggle:hover { color: var(--mf-color-accent); background-color: var(--mf-color-panel-raised); }
@@ -881,6 +884,8 @@
 .inspector-edit-revert { margin-top: 6px; align-self: flex-start; }
 .inspector-edit-delete { margin-top: 6px; align-self: flex-start; color: var(--mf-color-error); }
 .inspector-edit-hint { margin-top: 6px; font-size: var(--mf-font-secondary); }
+/* A wrapped note keeps its whole height in a column that is short of room (the angle range of a road piece is added after the first layout). */
+.inspector-note-whole { flex-shrink: 0; }
 /* Groups that fold, compact rows and the bar of buttons under the scrolling part of the inspector (ADR 077) */
 .inspector-group { margin-top: 4px; border-top-width: 1px; border-top-color: var(--mf-color-border-subtle); }
 .inspector-group-header { flex-direction: row; align-items: center; height: 28px; }
@@ -1019,6 +1024,8 @@
 .status-selection { flex-shrink: 0; margin-right: var(--mf-space-3); color: var(--mf-color-accent); }
 .status-message { flex-grow: 1; flex-shrink: 1; flex-basis: 0; -unity-text-align: middle-center; color: var(--mf-color-text-primary); }
 /* The hint of the open tool has its own place at the right, so it never replaces a message. Its width is set from its text in EditorShellToolHints.FitToolHint (up to 65 % of the bar); the message gives way first. */
+.status-message.status-message-warning { color: var(--mf-color-warning); }
+.status-message.status-message-error { color: var(--mf-color-error); }
 .status-hint { display: none; flex-grow: 0; flex-shrink: 0; margin-left: var(--mf-space-3); padding-left: var(--mf-space-3); border-left-width: 1px; border-left-color: var(--mf-color-border); -unity-text-align: middle-right; color: var(--mf-color-text-secondary); }
 .status-hint.status-hint-shown { display: flex; }
 .status-map-state { display: none; }
@@ -1274,3 +1281,10 @@
 .profiler-row.profiler-row-spike > .profiler-event-name { color: var(--mf-color-warning); -unity-font: url("Fonts/Inter-SemiBold.ttf"); }
 .profiler-row > .profiler-event-dur { width: 62px; flex-shrink: 0; margin-right: 8px; -unity-text-align: middle-right; }
 .profiler-row > .profiler-event-detail { flex-grow: 1; flex-shrink: 1; min-width: 60px; color: var(--mf-color-text-secondary); }
+
+/* Road pieces with one mouth (ADR 106, M1 step 8): the inspector's group. */
+.piece-ok { color: var(--mf-color-success); font-size: var(--mf-font-secondary); white-space: normal; }
+.inspector-edit-field.piece-changed .unity-base-popup-field__input { border-color: var(--mf-color-warning); }
+.piece-finding-text { margin-bottom: 0; }
+.piece-corner-title { margin-top: 4px; margin-bottom: 2px; }
+.piece-layer-title { margin-top: 6px; margin-bottom: 2px; }

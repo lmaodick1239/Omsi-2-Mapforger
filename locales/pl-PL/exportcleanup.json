@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "Usunąć stare wersje obiektów?",
+  "export.cleanup.text": "Foldery ze starymi wersjami utworzonych obiektów w {folder}: {count} ({size} łącznie, na dysku zwolni się do {freed}). Nie używa ich żaden plik tego projektu, żadna mapa instalacji, żaden eksport ani historia cofania. Usunięcia nie można cofnąć. Projekty o tej samej nazwie w innych miejscach nie są sprawdzane.",
+  "export.cleanup.more": "... i {count} więcej",
+  "export.cleanup.keep": "Zachowaj",
+  "export.cleanup.delete": "Usuń",
+  "export.cleanup.status.deleted": "Usunięte stare foldery obiektów: {count}, zwolniono do {freed}{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "Nie można wyszukać starych wersji obiektów: {reason}"
+}

@@ -178,6 +178,25 @@ namespace OmsiMapEditor.OMSI
         /// in OMSI as here, and is reported.
         /// </summary>
         public double? HalfWidthMeters { get; set; }
+
+        /// <summary>
+        /// True when the road is built without terrain fitting: the terrain stays as it is and openOMSI draws its grid unchanged, so
+        /// where the ground rises over the carriageway it shows through the road; the plan then reports that.
+        /// </summary>
+        public bool ReportTerrainOverRoad { get; set; }
+
+        /// <summary>
+        /// The profile the road is built with, or null when unknown: <see cref="ReportTerrainOverRoad"/> then compares the ground with the
+        /// lowest part of its cross-section across the whole width, as the terrain fitting does (ADR 107); without it with the centre line's
+        /// height across <see cref="HalfWidthMeters"/>.
+        /// </summary>
+        public OmsiSplineProfile Profile { get; set; }
+
+        /// <summary>A separate request with the same values, to change without changing this one.</summary>
+        public OmsiRoadRequest Copy()
+        {
+            return (OmsiRoadRequest)MemberwiseClone();
+        }
     }
 
     /// <summary>A road as it would be built: its pieces, where it ends and what should be checked.</summary>
@@ -245,7 +264,9 @@ namespace OmsiMapEditor.OMSI
             // without a kink, and then turned round to run from the start.
             var curved = request.Shape == OmsiRoadShape.Curved && request.ControlX.HasValue && request.ControlY.HasValue;
             if (request.Shape != OmsiRoadShape.Straight && !curved && !request.StartHeadingDegrees.HasValue && request.EndJoinHeadingDegrees.HasValue)
-                return Reversed(Plan(new OmsiRoadRequest
+            {
+                // The ground is checked on the road as it runs, from the start: an uneven profile lies the other way round on the backward plan.
+                var turned = Reversed(Plan(new OmsiRoadRequest
                 {
                     StartX = request.EndX, StartY = request.EndY, StartHeadingDegrees = request.EndJoinHeadingDegrees.Value + 180.0,
                     StartHeight = request.EndHeight, EndX = request.StartX, EndY = request.StartY, EndHeight = request.StartHeight,
@@ -253,6 +274,10 @@ namespace OmsiMapEditor.OMSI
                     GradientWarningPercent = request.GradientWarningPercent, SmoothingMeters = request.SmoothingMeters,
                     HalfWidthMeters = request.HalfWidthMeters
                 }, terrain), request);
+                if (request.ReportTerrainOverRoad && terrain != null && !turned.HasErrors)
+                    CheckTerrainOverRoad(turned, terrain, request);
+                return turned;
+            }
             var plan = new OmsiRoadPlan();
             if (!AllFinite(request.StartX, request.StartY, request.EndX, request.EndY))
             {
@@ -405,6 +430,8 @@ namespace OmsiMapEditor.OMSI
 
             if (request.HeightMode == OmsiRoadHeightMode.Manual && terrain != null)
                 CheckAgainstTerrain(plan, terrain);
+            if (request.ReportTerrainOverRoad && terrain != null)
+                CheckTerrainOverRoad(plan, terrain, request);
             if (request.EndJoinHeadingDegrees.HasValue)
             {
                 var kink = Math.Abs(Normalize(request.EndJoinHeadingDegrees.Value - endHeading));
@@ -482,7 +509,7 @@ namespace OmsiMapEditor.OMSI
         }
 
         /// <summary>The tangent arc from a point with a heading to an end point, as a piece without heights.</summary>
-        private static OmsiSplinePiece Arc(double startX, double startY, double headingDegrees, double endX, double endY)
+        internal static OmsiSplinePiece Arc(double startX, double startY, double headingDegrees, double endX, double endY)
         {
             TangentArc(startX, startY, headingDegrees, endX, endY, out var length, out var radius, out _);
             return new OmsiSplinePiece { StartX = startX, StartY = startY, HeadingDegrees = headingDegrees, LengthMeters = length, RadiusMeters = radius };
@@ -654,7 +681,7 @@ namespace OmsiMapEditor.OMSI
             return Math.Sqrt(Square(x2 - x1) + Square(y2 - y1));
         }
 
-        private static double EndHeading(OmsiSplinePiece piece)
+        internal static double EndHeading(OmsiSplinePiece piece)
         {
             return piece.RadiusMeters == 0.0 ? piece.HeadingDegrees : piece.HeadingDegrees + piece.LengthMeters / piece.RadiusMeters * 180.0 / Math.PI;
         }
@@ -976,6 +1003,90 @@ namespace OmsiMapEditor.OMSI
             if (highest > AboveTerrainNote)
                 plan.Issues.Add(new OmsiRoadIssue(OmsiRoadIssueSeverity.Note,
                     "The road runs up to " + Meters(highest) + " above the terrain.", highX, highY));
+        }
+
+        /// <summary>Ground this far over the road surface is reported when the road is built without terrain fitting.</summary>
+        private const double TerrainOverRoadTolerance = 0.05;
+
+        /// <summary>
+        /// Without terrain fitting the ground stays as it is: report where it lies over the road surface, so it would show through the
+        /// carriageway. With a profile the surface is the lowest part of the cross-section with the spline's gradient and cant, as the terrain
+        /// fitting keeps the ground under (ADR 107); without one the centre line's height across the half width, or at the centre alone.
+        /// </summary>
+        private static void CheckTerrainOverRoad(OmsiRoadPlan plan, IOmsiTerrainHeights terrain, OmsiRoadRequest request)
+        {
+            double worst = 0.0, worstX = 0.0, worstY = 0.0;
+            foreach (var piece in plan.Pieces)
+            {
+                if (request.Profile != null)
+                {
+                    // The pieces lie in world metres: as a spline in tile (0, 0) its local position is the world position.
+                    var road = new OmsiShapedRoad(new OmsiTileSummary(), piece.AsRecord(), request.Profile, 300.0);
+                    var over = GroundOverSurface(road, terrain, out var overX, out var overY);
+                    if (over > worst)
+                    {
+                        worst = over;
+                        worstX = overX;
+                        worstY = overY;
+                    }
+                    continue;
+                }
+                var halfWidth = request.HalfWidthMeters ?? 0.0;
+                var sides = halfWidth > 0.0 ? 2 : 0;
+                var steps = Math.Max(1, (int)Math.Ceiling(piece.LengthMeters));
+                for (var step = 0; step <= steps; step++)
+                {
+                    var distance = piece.LengthMeters * step / steps;
+                    piece.PointAt(distance, out var x, out var y, out var height);
+                    // The direction from a point a little further on or back, across it to the sides.
+                    var probe = Math.Min(piece.LengthMeters, distance + 0.1);
+                    var back = Math.Max(0.0, probe - 0.2);
+                    piece.PointAt(probe, out var aheadX, out var aheadY, out _);
+                    piece.PointAt(back, out var behindX, out var behindY, out _);
+                    var dx = aheadX - behindX;
+                    var dy = aheadY - behindY;
+                    var length = Math.Sqrt(dx * dx + dy * dy);
+                    if (length < 1e-9)
+                        continue;
+                    for (var across = -sides; across <= sides; across++)
+                    {
+                        var offset = sides == 0 ? 0.0 : halfWidth * across / sides;
+                        var px = x + dy / length * offset;
+                        var py = y - dx / length * offset;
+                        if (!terrain.TryGetHeight(px, py, out var ground))
+                            continue;
+                        if (ground - height > worst)
+                        {
+                            worst = ground - height;
+                            worstX = px;
+                            worstY = py;
+                        }
+                    }
+                }
+            }
+            if (worst > TerrainOverRoadTolerance)
+                plan.Issues.Add(new OmsiRoadIssue(OmsiRoadIssueSeverity.Warning,
+                    "Without terrain fitting the ground lies up to " + Meters(worst) + " over the road and shows through it.", worstX, worstY));
+        }
+
+        /// <summary>
+        /// How far the ground lies at most over the lowest part of a road's cross-section, with its gradient and cant, and where; parts more than
+        /// a metre above its lowest point, such as walls, do not count. Negative or zero where the ground stays below everywhere.
+        /// </summary>
+        internal static double GroundOverSurface(OmsiShapedRoad road, IOmsiTerrainHeights terrain, out double worstX, out double worstY)
+        {
+            double worst = double.MinValue, foundX = 0.0, foundY = 0.0;
+            road.SampleSurface((x, y, surface) =>
+            {
+                if (!terrain.TryGetHeight(x, y, out var ground) || ground - surface <= worst)
+                    return;
+                worst = ground - surface;
+                foundX = x;
+                foundY = y;
+            });
+            worstX = foundX;
+            worstY = foundY;
+            return worst;
         }
 
         private static double? TerrainHeight(IOmsiTerrainHeights terrain, double x, double y)

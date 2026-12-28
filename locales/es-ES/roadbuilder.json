@@ -252,5 +252,15 @@
   "roadbuilder.window.note.width": "{kind} {lane} mide {fitted, number, 0.00} m de ancho en lugar de {original, number, 0.00} m, como permite su tipo.",
   "roadbuilder.window.note.lanes": "Solo se toman los primeros {limit} carriles.",
   "roadbuilder.window.note.tracks": "Las vías fuera de la calzada se omiten.",
-  "roadbuilder.status.edit_foreign": "Constructor de carreteras: {name} no está en la carpeta de este proyecto; guárdalo como tipo nuevo."
+  "roadbuilder.status.edit_foreign": "Constructor de carreteras: {name} no está en la carpeta de este proyecto; guárdalo como tipo nuevo.",
+  "roadbuilder.rewrite.menu": "Reescribir tipos de carretera...",
+  "roadbuilder.rewrite.button": "Reescribir tipos de carretera",
+  "roadbuilder.rewrite.tooltip": "Escribe de nuevo cada tipo de carretera que este proyecto hizo con MapWorks a partir de su propia descripción con el escritor actual, y actualiza las carreteras que lo usan. Un solo paso de deshacer. Los tipos que no cambiarían se dejan como están.",
+  "roadbuilder.rewrite.title": "Reescribir tipos de carretera",
+  "roadbuilder.rewrite.text": "Esto escribe de nuevo {types, plural, one {# tipo de carretera} other {# tipos de carretera}} de este proyecto a partir de sus propias descripciones con el escritor actual. {roads, plural, =0 {Ninguna carretera de este mapa los usa.} one {# carretera de este mapa los usa y se actualiza.} other {# carreteras de este mapa los usan y se actualizan.}} Los cruces hechos con ellos se rehacen; los tipos que no cambiarían se dejan como están. Ctrl+Z lo deshace todo en un solo paso.",
+  "roadbuilder.rewrite.ok": "Reescribir",
+  "roadbuilder.rewrite.step": "la reescritura de {count, plural, one {# tipo de carretera} other {# tipos de carretera}}",
+  "roadbuilder.rewrite.status": "Constructor de carreteras: {rewritten, plural, one {# tipo de carretera reescrito} other {# tipos de carretera reescritos}}, {roads, plural, one {# carretera actualizada} other {# carreteras actualizadas}}; {unchanged} sin cambios{hasFailed, select, yes {; fallaron: {failed}} other {}}. Ctrl+Z lo devuelve todo.",
+  "roadbuilder.rewrite.none": "Constructor de carreteras: este proyecto no tiene tipos de carretera hechos con MapWorks que reescribir.",
+  "roadbuilder.rewrite.failed": "Constructor de carreteras: no se pueden leer los tipos de carretera de este proyecto: {reason}"
 }

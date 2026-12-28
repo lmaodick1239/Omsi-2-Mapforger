@@ -132,7 +132,10 @@ namespace OmsiMapEditor.UI
             ClearSignalTarget();
             var item = selection.Count == 1 ? selection[0] : null;
             if (item?.Tile == null || !TargetSignalJunction(item.Tile, item.Record))
-                SetStatusT("signals.status.start");
+            {
+                if (!SayPieceLocked(item?.Record, "signals"))
+                    SetStatusT("signals.status.start");
+            }
             RefreshSignalHint();
         }
 
@@ -210,7 +213,8 @@ namespace OmsiMapEditor.UI
         private bool TargetSignalJunction(OmsiTileSummary tile, OmsiObjectRecord record, bool keepDraft = false)
         {
             var sceneryObject = PrioritySceneryObject(record.AssetPath);
-            if (sceneryObject == null || OmsiJunctionPriorities.Arms(sceneryObject, null).Count < 2)
+            // A road piece has no traffic lights yet: they would be lost when it is made again (ADR 106, M1 step 8).
+            if (sceneryObject == null || OmsiJunctionPriorities.Arms(sceneryObject, null).Count < 2 || IsRoadPiece(record))
                 return false;
             var program = ReadSignalProgram(record.AssetPath, sceneryObject);
             // (a program that does not fit the object's paths is shown without its bindings)
@@ -646,7 +650,7 @@ namespace OmsiMapEditor.UI
                     if (signalJunction != null && !SignalMayLeave(new SignalExit { Kind = SignalExitKind.OtherCrossing, Payload = new SignalCrossingTarget { Tile = tile, ObjectId = record.Id } }))
                         return;
                     signalSelected = -1;
-                    if (!TargetSignalJunction(tile, record))
+                    if (!TargetSignalJunction(tile, record) && !SayPieceLocked(record, "signals"))
                         SetStatusT("signals.status.none_here");
                 }
                 return;
@@ -874,9 +878,10 @@ namespace OmsiMapEditor.UI
             string assetPath;
             try
             {
-                assetPath = OmsiGeneratedObjectStore.Write(root, currentProjectName, made.Name,
+                assetPath = WriteMadeObject(root, made.Name,
                     WithSignalReport(OmsiJunctionGenerator.Junction(turn.Arms, plain, "Mapforge " + made.Name, made.Markings, made.Areas, made.Arrows,
-                        made.Connections, signals)));
+                        made.Connections, signals, points: made.Points, unreadPointEntries: made.UnreadPointEntries, wearSeed: made.Wear)),
+                    record.AssetPath);
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException || exception is ArgumentException)
             {
@@ -884,7 +889,7 @@ namespace OmsiMapEditor.UI
                 SetStatusT("lanes.status.rebuild_failed", ("reason", exception.Message));
                 return false;
             }
-            OmsiJunctionInsertionResult result;
+            OmsiJunctionInsertionResult result = null;
             List<object> extra;
             try
             {
@@ -894,12 +899,16 @@ namespace OmsiMapEditor.UI
             catch (Exception exception) when (exception is InvalidOperationException || exception is IOException || exception is ArgumentException)
             {
                 Debug.LogException(exception);
+                // Once the junction is in place, the map names its new folder.
+                if (result == null)
+                    RemoveUnplacedObject(root, assetPath, exception);
                 RefreshAfterChange(null);
                 SetStatusT("lanes.status.rebuild_failed_id", ("id", record.Id), ("reason", exception.Message));
                 return false;
             }
             if (!result.Succeeded)
             {
+                RemoveUnplacedObject(root, assetPath);
                 RefreshAfterChange(null);
                 SetStatus(Loc.T("lanes.status.stays_refs", ("id", record.Id), ("references", DescribeReferences(result.Blockers))));
                 return false;

@@ -45,6 +45,7 @@ namespace OmsiMapEditor.UI
         private Button noticeThird;
         private Button saveAsNewButton;
         private Button deleteButton;
+        private Button rewriteButton;
         private Action noticeFirstAction;
         private Action noticeSecondAction;
         private Action noticeThirdAction;
@@ -65,6 +66,9 @@ namespace OmsiMapEditor.UI
 
         /// <summary>Reload for a stale draft: the shell reads the saved road type again and opens it with <see cref="Edit"/>.</summary>
         public event Action ReloadRequested;
+
+        /// <summary>Rewrite road types was pressed: the shell asks, then writes all road types of the project anew.</summary>
+        public event Action RewriteAllRequested;
 
         /// <summary>Whether the road type lies in the open project's own folder, so it may be overwritten and deleted.</summary>
         public bool OwnedByProject => !draft.IsNew && OmsiRoadTypeOwnership.InProjectFolder(draft.AssetPath, projectName);
@@ -119,6 +123,18 @@ namespace OmsiMapEditor.UI
             deleteButton.AddToClassList("road-window-danger");
             deleteButton.AddToClassList("road-window-delete");
             row.Add(deleteButton);
+        }
+
+        /// <summary>The button that rewrites every road type of the project; it acts on all of them, not on the one the window shows.</summary>
+        private void BuildRewriteButton(VisualElement row)
+        {
+            rewriteButton = TextIconButton("rotate-cw", "roadbuilder.rewrite.button", "roadbuilder.rewrite.tooltip", () =>
+            {
+                if (!Busy && canEdit())
+                    RewriteAllRequested?.Invoke();
+            });
+            rewriteButton.AddToClassList("road-window-rewrite");
+            row.Add(rewriteButton);
         }
 
         /// <summary>Adds Save as new type to the footer, left of the main button. Called after the frame has made the footer.</summary>
@@ -490,6 +506,7 @@ namespace OmsiMapEditor.UI
             var canDelete = RoadTypeWindowRules.CanDelete(draft.IsNew, owned, canEdit());
             deleteButton.style.display = !draft.IsNew && owned ? DisplayStyle.Flex : DisplayStyle.None;
             deleteButton.SetEnabled(canDelete && !Busy);
+            rewriteButton.SetEnabled(canEdit() && !Busy);
         }
 
         /// <summary>The remark of taking a road apart as translated text; the English sentence is for the log.</summary>

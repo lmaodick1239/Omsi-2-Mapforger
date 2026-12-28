@@ -98,6 +98,7 @@ namespace OmsiMapEditor.UI
             });
             nameRow.Add(nameField);
             BuildDeleteButton(nameRow);
+            BuildRewriteButton(nameRow);
             var spacer = new VisualElement();
             spacer.AddToClassList("mf-grow");
             nameRow.Add(spacer);
@@ -829,6 +830,8 @@ namespace OmsiMapEditor.UI
         {
             var narrow = workView.layout.width > 0f && workView.layout.width < NarrowWidth;
             workRow.EnableInClassList("road-window-columns-narrow", narrow);
+            // The name row keeps room for the name: the button that rewrites all road types shows its icon alone, its tooltip says the rest.
+            rewriteButton.EnableInClassList("road-window-icon-only", narrow);
         }
     }
 }

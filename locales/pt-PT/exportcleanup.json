@@ -1,0 +1,9 @@
+{
+  "export.cleanup.title": "Eliminar versões antigas de objetos?",
+  "export.cleanup.text": "Pastas com versões antigas de objetos criados em {folder}: {count} ({size} no total, até {freed} libertados no disco). Nenhum ficheiro deste projeto, nenhum mapa da instalação, nenhuma exportação nem o histórico de anular as refere. Eliminar não se pode anular. Os projetos com o mesmo nome noutros locais não são verificados.",
+  "export.cleanup.more": "... e mais {count}",
+  "export.cleanup.keep": "Manter",
+  "export.cleanup.delete": "Eliminar",
+  "export.cleanup.status.deleted": "Pastas de objetos antigas eliminadas: {count}, até {freed} libertados{hasProblem, select, yes {; {problem}} other {}}.",
+  "export.cleanup.status.scan_failed": "Não foi possível procurar versões antigas de objetos: {reason}"
+}

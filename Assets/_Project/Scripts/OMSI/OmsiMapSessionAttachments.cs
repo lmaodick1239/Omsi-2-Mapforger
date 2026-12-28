@@ -22,6 +22,25 @@ namespace OmsiMapEditor.OMSI
         public List<KeyValuePair<OmsiTileSummary, OmsiSplineAttachmentRecord>> Removed { get; } = new List<KeyValuePair<OmsiTileSummary, OmsiSplineAttachmentRecord>>();
 
         internal List<OmsiObjectChange.FileState> Files { get; } = new List<OmsiObjectChange.FileState>();
+
+        /// <summary>The text of every tile file the change wrote, before and after, such as to see what undoing or redoing it brings back.</summary>
+        public IEnumerable<string> TileTexts()
+        {
+            return OmsiObjectChange.FileState.MapTexts(Files);
+        }
+
+        /// <summary>The object files of the rows added and removed.</summary>
+        public List<string> AssetPaths()
+        {
+            var paths = new List<string>();
+            foreach (var row in Added)
+                if (!string.IsNullOrEmpty(row.Value?.AssetPath))
+                    paths.Add(row.Value.AssetPath);
+            foreach (var row in Removed)
+                if (!string.IsNullOrEmpty(row.Value?.AssetPath))
+                    paths.Add(row.Value.AssetPath);
+            return paths;
+        }
     }
 
     /// <summary>What deleting a row did, or the references that keep it.</summary>
@@ -57,6 +76,25 @@ namespace OmsiMapEditor.OMSI
         public List<KeyValuePair<OmsiTileSummary, OmsiAttachedObjectRecord>> Removed { get; } = new List<KeyValuePair<OmsiTileSummary, OmsiAttachedObjectRecord>>();
 
         internal List<OmsiObjectChange.FileState> Files { get; } = new List<OmsiObjectChange.FileState>();
+
+        /// <summary>The text of every tile file the change wrote, before and after, such as to see what undoing or redoing it brings back.</summary>
+        public IEnumerable<string> TileTexts()
+        {
+            return OmsiObjectChange.FileState.MapTexts(Files);
+        }
+
+        /// <summary>The object files of the attached objects added and removed.</summary>
+        public List<string> AssetPaths()
+        {
+            var paths = new List<string>();
+            foreach (var attached in Added)
+                if (!string.IsNullOrEmpty(attached.Value?.AssetPath))
+                    paths.Add(attached.Value.AssetPath);
+            foreach (var attached in Removed)
+                if (!string.IsNullOrEmpty(attached.Value?.AssetPath))
+                    paths.Add(attached.Value.AssetPath);
+            return paths;
+        }
     }
 
     /// <summary>What deleting an attached object did, or the references that keep it.</summary>
